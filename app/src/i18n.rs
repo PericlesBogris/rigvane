@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Lang {
     #[default]
     En,
@@ -20,6 +20,17 @@ impl Lang {
             Lang::En => "English",
             Lang::El => "Ελληνικά",
         }
+    }
+}
+
+/// Unknown names (say, from a newer version) read as English instead of
+/// failing, which would reset every other setting.
+impl<'de> Deserialize<'de> for Lang {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(d)?.as_str() {
+            "El" => Lang::El,
+            _ => Lang::En,
+        })
     }
 }
 
@@ -65,5 +76,7 @@ mod tests {
     fn serde_names() {
         assert_eq!(serde_json::to_string(&Lang::El).unwrap(), "\"El\"");
         assert_eq!(serde_json::from_str::<Lang>("\"En\"").unwrap(), Lang::En);
+        assert_eq!(serde_json::from_str::<Lang>("\"El\"").unwrap(), Lang::El);
+        assert_eq!(serde_json::from_str::<Lang>("\"Fr\"").unwrap(), Lang::En);
     }
 }

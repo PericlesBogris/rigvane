@@ -197,7 +197,7 @@ fn check(target: &str, agent: &ureq::Agent) -> (bool, Option<f32>, String) {
                 match code {
                     200..=399 => (true, Some(ms), format!("HTTP {code}")),
                     // The server answered, it just won't serve a bot: the site is up.
-                    401 | 403 | 405 | 406 | 429 => (true, Some(ms), format!("HTTP {code} · {}", tr("bot protection, the server answers", "προστασία bot, ο server απαντά"))),
+                    401 | 403 | 405 | 406 | 429 => (true, Some(ms), format!("HTTP {code} · {}", tr("bot protection; the server is responding", "προστασία bot, ο server απαντά"))),
                     _ => (false, Some(ms), format!("HTTP {code}")),
                 }
             }

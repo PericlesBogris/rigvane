@@ -1,5 +1,5 @@
 //! VitalPane Sensor. Without arguments it runs as the Windows service.
-//!   --self-install    copy itself and the PawnIO module to Program Files\VitalPane,
+//!   --self-install <sha256>  check its own bytes against <sha256>, copy itself and the PawnIO module to Program Files\VitalPane,
 //!                     then register and start the service from there (elevated)
 //!   --self-uninstall  stop and remove the service, delete our files (elevated)
 //!   --install     register and start the service (only from Program Files\VitalPane)
@@ -7,13 +7,13 @@
 //!   --uninstall   stop and remove the service
 //!   --console [--module <path>]   print readings (run as administrator)
 //! Exit codes: 0 ok, 1 error, 2 files could not be written, 3 service removed
-//! but files left, 5 not in a trusted location.
+//! but files left, 5 not in a trusted location, 6 own bytes do not match the hash.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use vitalpane_sensor::engine::Engine;
-use vitalpane_sensor::files::{remove_install_files, write_replace, MODULE_BIN, MODULE_FILE, SENSOR_FILE};
+use vitalpane_sensor::files::{remove_install_files, sha256_matches, write_replace, BACKUP_FILE, MODULE_BIN, MODULE_FILE, SENSOR_FILE};
 use vitalpane_sensor::service;
 
 fn arg_value(args: &[String], name: &str) -> Option<String> {
@@ -47,24 +47,31 @@ fn run(exe: &Path, arg: &str) -> i32 {
     std::process::Command::new(exe).arg(arg).creation_flags(CREATE_NO_WINDOW).status().ok().and_then(|s| s.code()).unwrap_or(1)
 }
 
-fn self_install() -> i32 {
+fn self_install(expected: &str) -> i32 {
     let (Some(dir), Ok(me)) = (install_dir(), std::env::current_exe()) else { return 2 };
     let Ok(bytes) = std::fs::read(&me) else { return 2 };
+    // The staging folder is writable by the user: install exactly the bytes
+    // VitalPane embedded, read once, so a swapped file is refused.
+    if !sha256_matches(&bytes, expected) {
+        return 6;
+    }
     if std::fs::create_dir_all(&dir).is_err() {
         return 2;
     }
     let target = dir.join(SENSOR_FILE);
-    let had_old = target.exists();
+    let backup = dir.join(BACKUP_FILE);
     if let Err(e) = service::stop() {
         eprintln!("VitalPane Sensor: {e}");
     }
+    let had_old = target.exists() && std::fs::copy(&target, &backup).is_ok();
     if write_replace(&target, &bytes).is_err() || write_replace(&dir.join(MODULE_FILE), MODULE_BIN).is_err() {
-        // Bring the previous version back up rather than leave it stopped.
-        if had_old {
+        // Put the previous version back and start it rather than leave it stopped.
+        if had_old && std::fs::rename(&backup, &target).is_ok() {
             run(&target, "--install");
         }
         return 2;
     }
+    let _ = std::fs::remove_file(&backup);
     run(&target, "--install")
 }
 
@@ -99,7 +106,7 @@ fn main() {
         }
     }
     if has("--self-install") {
-        std::process::exit(self_install());
+        std::process::exit(self_install(&arg_value(&args, "--self-install").unwrap_or_default()));
     }
     if has("--self-uninstall") {
         std::process::exit(self_uninstall());

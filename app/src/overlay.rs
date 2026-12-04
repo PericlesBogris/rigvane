@@ -699,7 +699,8 @@ pub fn servers_rect(rect: Rect, s: &Settings, d: &Data) -> Option<Rect> {
             .map(|(it, x)| Rect::from_min_max(pos2(x - 4.0 * k, rect.top()), pos2(x + (inline_width(it, &sh) + 4.0) * k, rect.bottom()))),
         Style::Compact => line_items(&sh).iter().position(|it| *it == Item::Servers).map(|i| {
             let top = rect.top() + 6.0 * k + ROW_H * k * i as f32;
-            Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + ROW_H * k))
+            // Up to the Task Manager button's gutter, which keeps its own hover.
+            Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right() - gutter(s) * k, top + ROW_H * k))
         }),
         Style::Card => None,
     }
@@ -708,9 +709,9 @@ pub fn servers_rect(rect: Rect, s: &Settings, d: &Data) -> Option<Rect> {
 const LIST_W: f32 = 260.0;
 const LIST_PAD: f32 = 10.0;
 
-/// Size of the hover list of servers (unscaled points).
+/// Size of the hover list of servers, in points.
 pub fn server_list_size(s: &Settings) -> Vec2 {
-    vec2(LIST_W, LIST_PAD * 2.0 + CHIP_H * s.monitors.len().max(1) as f32)
+    vec2(LIST_W, LIST_PAD * 2.0 + CHIP_H * s.monitors.len().max(1) as f32) * s.scale
 }
 
 /// The hover list: one row per server, up / down / waiting.
@@ -718,13 +719,14 @@ pub fn draw_server_list(p: &Painter, rect: Rect, s: &Settings, mons: &[MonState]
     let pal = s.theme.palette();
     let bg = Settings { opacity: s.opacity.max(0.92), ..s.clone() };
     background(p, rect, &bg, &pal);
+    let k = s.scale;
     for (i, cfg) in s.monitors.iter().enumerate() {
         let state = mons.iter().find(|m| m.target.trim() == cfg.target.trim());
         let r = Rect::from_min_size(
-            pos2(rect.left() + LIST_PAD, rect.top() + LIST_PAD + CHIP_H * i as f32),
-            vec2(rect.width() - LIST_PAD * 2.0, CHIP_H),
+            pos2(rect.left() + LIST_PAD * k, rect.top() + (LIST_PAD + CHIP_H * i as f32) * k),
+            vec2(rect.width() - LIST_PAD * 2.0 * k, CHIP_H * k),
         );
-        server_chip(p, r, &cfg.name, state, &pal, 1.0);
+        server_chip(p, r, &cfg.name, state, &pal, k);
     }
 }
 

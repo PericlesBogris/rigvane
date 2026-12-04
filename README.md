@@ -73,8 +73,8 @@ This copies `VitalPaneSensor.exe` and the PawnIO module `AMDFamily17.bin` to
 `C:\Program Files\VitalPane\` and registers the `VitalPaneSensor` service
 (LocalSystem, starts with Windows, restarts itself if it fails). The service
 only reads the CPU temperature register (AMD family 17h to 1Ah: Ryzen,
-Threadripper) and writes the value to a local, read-only named pipe. It has no
-network access and accepts no input. It loads only Windows' own DLLs and PawnIO.
+Threadripper) and writes the value to a local, read-only named pipe. It makes no
+network connections and accepts no input. It loads only Windows' own DLLs and PawnIO.
 
 **Uninstall** on the same page removes the service and the files VitalPane
 copied (the folder too, if nothing else is left in it). Uninstall the sensor

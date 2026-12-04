@@ -1,4 +1,4 @@
-﻿//! Which CPU this is, and whether VitalPane Sensor can read its temperature.
+//! Which CPU this is, and whether VitalPane Sensor can read its temperature.
 
 /// (family, model) from CPUID leaf 1 EAX.
 pub fn decode_family_model(eax: u32) -> (u32, u32) {

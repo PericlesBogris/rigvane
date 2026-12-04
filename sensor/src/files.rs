@@ -1,4 +1,4 @@
-﻿//! Copies VitalPane Sensor into Program Files and removes it again. Runs in the
+//! Copies VitalPane Sensor into Program Files and removes it again. Runs in the
 //! elevated `--self-install` / `--self-uninstall` copy that VitalPane starts
 //! from a temporary folder through UAC.
 
@@ -12,7 +12,16 @@ pub const MODULE_FILE: &str = "AMDFamily17.bin";
 pub const MODULE_BIN: &[u8] = include_bytes!("../../third_party/PawnIO/AMDFamily17.bin");
 
 /// Files of ours in the install folder, temporary `.new` copies included.
-const OURS: [&str; 4] = [SENSOR_FILE, MODULE_FILE, "VitalPaneSensor.new", "AMDFamily17.new"];
+/// Copy of the previous sensor kept during an upgrade.
+pub const BACKUP_FILE: &str = "VitalPaneSensor.old";
+
+/// Files of ours in the install folder, temporary copies included.
+const OURS: [&str; 5] = [SENSOR_FILE, MODULE_FILE, "VitalPaneSensor.new", "AMDFamily17.new", BACKUP_FILE];
+
+/// True when `bytes` hash to `expected` (hex SHA-256, any case).
+pub fn sha256_matches(bytes: &[u8], expected: &str) -> bool {
+    !expected.is_empty() && vitalpane_proto::sha256_hex(bytes).eq_ignore_ascii_case(expected.trim())
+}
 
 /// Write via `<name>.new` and rename, retrying while the old file is in use.
 pub fn write_replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -92,6 +101,14 @@ mod tests {
         assert_eq!(std::fs::read(&p).unwrap(), b"new");
         assert!(!d.join("VitalPaneSensor.new").exists());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn sha256_matches_only_the_right_bytes() {
+        let h = vitalpane_proto::sha256_hex(b"sensor");
+        assert!(sha256_matches(b"sensor", &h));
+        assert!(sha256_matches(b"sensor", &h.to_uppercase()));
+        assert!(!sha256_matches(b"swapped", &h));
+        assert!(!sha256_matches(b"sensor", ""));
     }
     #[test]
     fn module_is_embedded() {

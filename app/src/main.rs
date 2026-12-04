@@ -222,7 +222,7 @@ impl App {
             sensor,
             sensor_probe: sensor_install::Probe::default(),
             sensor_op: Arc::new(Mutex::new(sensor_install::SensorOp::Idle)),
-            cpu_supported: vitalpane_proto::cpu::this_cpu_supported(),
+            cpu_supported: cpu_supported(),
             sys_interval,
             snap: sys::SysSnap::default(),
             show_settings: false,
@@ -243,6 +243,13 @@ impl App {
             page: ui::Page::default(),
             s,
         }
+    }
+
+    /// The monitor's work area (without the taskbar), in points.
+    fn work_area(&self, ctx: &egui::Context) -> Option<egui::Rect> {
+        let ppp = ctx.input(|i| i.viewport().native_pixels_per_point.unwrap_or(1.0));
+        let [l, t, r, b] = platform::work_area_px()?;
+        Some(egui::Rect::from_min_max(egui::pos2(l as f32 / ppp, t as f32 / ppp), egui::pos2(r as f32 / ppp, b as f32 / ppp)))
     }
 
     /// Where the overlay should sit for the current anchor, in points.
@@ -509,6 +516,15 @@ impl App {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+fn cpu_supported() -> bool {
+    vitalpane_proto::cpu::this_cpu_supported()
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn cpu_supported() -> bool {
+    false
+}
+
 /// "Above the limit of N°C."
 fn over_limit(lim: f32) -> String {
     t("Above the {n}°C limit.", "Πάνω από το όριο των {n}°C.").replace("{n}", &format!("{lim:.0}"))
@@ -565,9 +581,10 @@ impl eframe::App for App {
         };
         if let (true, Some(r), Some(win)) = (hovering, srv, ctx.input(|i| i.viewport().outer_rect)) {
             let list = overlay::server_list_size(&self.s);
-            let x = win.left() + r.left();
-            // Above the widget when there is room, otherwise below it.
-            let y = if win.top() - list.y - 6.0 >= 0.0 { win.top() - list.y - 6.0 } else { win.bottom() + 6.0 };
+            let area = self.work_area(&ctx).unwrap_or(win.expand(list.x + list.y));
+            // Kept inside the work area: above the widget when there is room, otherwise below.
+            let x = (win.left() + r.left()).min(area.right() - list.x).max(area.left());
+            let y = if win.top() - list.y - 6.0 >= area.top() { win.top() - list.y - 6.0 } else { (win.bottom() + 6.0).min(area.bottom() - list.y) };
             let (s, mons) = (self.s.clone(), self.mon_snap.clone());
             ctx.show_viewport_immediate(
                 ViewportId::from_hash_of("vitalpane-servers"),

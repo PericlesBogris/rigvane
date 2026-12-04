@@ -21,6 +21,8 @@ const DISPLAY_NAME: &str = "VitalPane Sensor";
 const DESCRIPTION: &str = "Reads the CPU temperature for VitalPane.";
 const TYPE: ServiceType = ServiceType::OWN_PROCESS;
 const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
+const ERROR_SERVICE_CANNOT_ACCEPT_CTRL: i32 = 1061;
+const ERROR_SERVICE_NOT_ACTIVE: i32 = 1062;
 
 /// AMDFamily17.bin next to the executable.
 pub fn module_path() -> PathBuf {
@@ -97,11 +99,22 @@ pub fn stop() -> Result<(), String> {
         Err(e) if not_found(&e) => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
-    if svc.query_status().map_err(|e| e.to_string())?.current_state != ServiceState::Stopped {
-        svc.stop().map_err(|e| e.to_string())?;
-        wait_for(ServiceState::Stopped, &svc)?;
+    if svc.query_status().map_err(|e| e.to_string())?.current_state == ServiceState::Stopped {
+        return Ok(());
     }
-    Ok(())
+    // A service that is still starting (say, after an automatic restart)
+    // refuses Stop with 1061: wait for it to finish starting, then retry.
+    for _ in 0..20 {
+        match svc.stop() {
+            Ok(_) => break,
+            Err(windows_service::Error::Winapi(io)) if io.raw_os_error() == Some(ERROR_SERVICE_NOT_ACTIVE) => return Ok(()),
+            Err(windows_service::Error::Winapi(io)) if io.raw_os_error() == Some(ERROR_SERVICE_CANNOT_ACCEPT_CTRL) => {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    wait_for(ServiceState::Stopped, &svc)
 }
 
 /// Stop and remove the service.

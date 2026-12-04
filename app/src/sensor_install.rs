@@ -48,6 +48,7 @@ pub fn op_outcome(launch: Result<u32, u32>) -> SensorOp {
         Ok(4) => SensorOp::Failed(t("This build does not contain the sensor.", "Αυτό το build δεν περιέχει τον αισθητήρα.").into()),
         Ok(5) => SensorOp::Failed(t("The sensor is not in its install folder.", "Ο αισθητήρας δεν βρίσκεται στον φάκελο εγκατάστασης.").into()),
         Ok(2) => SensorOp::Failed(t("Could not copy the files.", "Δεν ήταν δυνατή η αντιγραφή των αρχείων.").into()),
+        Ok(6) => SensorOp::Failed(t("The sensor file was changed before it could be installed.", "Το αρχείο του αισθητήρα άλλαξε πριν εγκατασταθεί.").into()),
         Ok(3) => SensorOp::Failed(
             t(
                 "The service was removed, but its files in Program Files\\VitalPane were not deleted.",
@@ -123,8 +124,21 @@ fn stage_sensor() -> std::io::Result<(PathBuf, PathBuf)> {
     let dir = std::env::temp_dir().join(format!("VitalPane-{}-{nanos}", std::process::id()));
     std::fs::create_dir(&dir)?; // fails if it exists: never reuse a folder
     let exe = dir.join("VitalPaneSensor.exe");
-    std::fs::write(&exe, SENSOR_EXE)?;
+    if let Err(e) = std::fs::write(&exe, SENSOR_EXE) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e);
+    }
     Ok((dir, exe))
+}
+
+/// Arguments for the elevated sensor. `--self-install` carries the hash of the
+/// embedded exe, which the sensor checks against its own bytes.
+fn elevated_args(arg: &str, exe: &[u8]) -> String {
+    if arg == "--self-install" {
+        format!("{arg} {}", vitalpane_proto::sha256_hex(exe))
+    } else {
+        arg.to_string()
+    }
 }
 
 /// Start the embedded sensor elevated with `arg` (UAC) and report the outcome into `op`.
@@ -136,7 +150,7 @@ pub fn launch_elevated(arg: &'static str, op: Arc<Mutex<SensorOp>>) {
         } else {
             match stage_sensor() {
                 Ok((dir, exe)) => {
-                    let r = run_as_admin(&exe, arg);
+                    let r = run_as_admin(&exe, &elevated_args(arg, SENSOR_EXE));
                     let _ = std::fs::remove_dir_all(&dir);
                     r
                 }
@@ -193,6 +207,12 @@ mod tests {
     fn op_outcome_exit_code() {
         assert!(matches!(op_outcome(Ok(5)), SensorOp::Failed(_)));
         assert!(matches!(op_outcome(Ok(3)), SensorOp::Failed(_)));
+    }
+    #[test]
+    fn install_args_carry_the_hash() {
+        let a = elevated_args("--self-install", b"exe");
+        assert_eq!(a, format!("--self-install {}", vitalpane_proto::sha256_hex(b"exe")));
+        assert_eq!(elevated_args("--self-uninstall", b"exe"), "--self-uninstall");
     }
     #[test]
     fn stage_sensor_uses_fresh_folder() {

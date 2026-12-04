@@ -10,7 +10,7 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-use windows_sys::Win32::Storage::FileSystem::{FlushFileBuffers, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_OUTBOUND};
+use windows_sys::Win32::Storage::FileSystem::{WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_OUTBOUND};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, SetNamedPipeHandleState, PIPE_NOWAIT, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -62,36 +62,30 @@ fn write_all(h: HANDLE, bytes: &[u8]) -> bool {
 struct Pipe(HANDLE);
 unsafe impl Send for Pipe {}
 
-fn serve(pipe: Pipe, sd: Arc<Sd>, latest: Latest, stop: Arc<AtomicBool>) {
-    let mut h = pipe.0;
+/// Serve one pipe instance for the life of the service. The handle is never
+/// closed between clients (only disconnected), so the pipe name is never free
+/// for another process to take.
+fn serve(pipe: Pipe, latest: Latest, stop: Arc<AtomicBool>) {
+    let h = pipe.0;
     while !stop.load(Ordering::Relaxed) {
+        let wait = PIPE_READMODE_BYTE | PIPE_WAIT;
+        unsafe { SetNamedPipeHandleState(h, &wait, std::ptr::null(), std::ptr::null()) };
         let ok = unsafe { ConnectNamedPipe(h, std::ptr::null_mut()) } != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-        if ok {
-            // Connected: writes must never block on this client.
-            let mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
-            unsafe { SetNamedPipeHandleState(h, &mode, std::ptr::null(), std::ptr::null()) };
+        // Connected: writes must never block on this client. No FlushFileBuffers:
+        // it would wait for the client to read.
+        let nowait = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+        if ok && unsafe { SetNamedPipeHandleState(h, &nowait, std::ptr::null(), std::ptr::null()) } != 0 {
             while !stop.load(Ordering::Relaxed) {
                 let line = latest.lock().map(|l| l.clone()).unwrap_or_default();
                 if !line.is_empty() && !write_all(h, line.as_bytes()) {
                     break;
                 }
-                unsafe { FlushFileBuffers(h) };
                 std::thread::sleep(Duration::from_secs(2));
             }
+        } else if !ok {
+            std::thread::sleep(Duration::from_millis(500));
         }
         unsafe { DisconnectNamedPipe(h) };
-        unsafe { CloseHandle(h) };
-        // A fresh instance, in blocking mode for the next ConnectNamedPipe.
-        loop {
-            if stop.load(Ordering::Relaxed) {
-                return;
-            }
-            if let Some(n) = create(&sd, false) {
-                h = n;
-                break;
-            }
-            std::thread::sleep(Duration::from_secs(5));
-        }
     }
     unsafe { CloseHandle(h) };
 }
@@ -112,11 +106,11 @@ pub fn start(latest: Latest, stop: Arc<AtomicBool>) -> Result<(), String> {
         }
     }
     for h in handles {
-        let (sd, latest, stop) = (sd.clone(), latest.clone(), stop.clone());
+        let (latest, stop) = (latest.clone(), stop.clone());
         let p = Pipe(h);
         std::thread::Builder::new()
             .name("vitalpane-pipe".into())
-            .spawn(move || serve(p, sd, latest, stop))
+            .spawn(move || serve(p, latest, stop))
             .map_err(|e| e.to_string())?;
     }
     Ok(())
