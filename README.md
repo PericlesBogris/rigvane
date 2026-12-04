@@ -2,10 +2,6 @@
 
 <img src="assets/screenshots/hero.png" alt="VitalPane widgets on a desktop: two Card widgets with network graph, CPU, GPU, RAM, VRAM, ping and server status, and two Compact widgets">
 
-# VitalPane
-
-**Your PC's vital signs in one small, transparent widget for Windows.**
-
 Network speed, CPU, GPU, RAM and VRAM usage, CPU and GPU temperatures, ping, and
 whether your servers are up. Right on your desktop, from a single native exe.
 
