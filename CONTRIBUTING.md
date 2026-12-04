@@ -30,6 +30,10 @@ cargo test --workspace     # all tests
 `cargo run -p vitalpane` starts the widget without the embedded sensor, which is
 enough for most UI work.
 
+For screenshots, `cargo run -p vitalpane -- --demo <style> <theme> [--pos X,Y] [--scale S]`
+starts an extra copy with sample servers and its own throw-away settings. It leaves your
+running VitalPane, its settings and its autostart alone. The README images were made this way.
+
 ## Project layout
 
 | Folder | What lives there |

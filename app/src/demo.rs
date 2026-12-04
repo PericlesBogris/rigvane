@@ -1,0 +1,101 @@
+//! `VitalPane.exe --demo <style> <theme> [--pos X,Y] [--scale S]`: a second,
+//! throw-away instance with sample servers, used for screenshots. It does not
+//! close the running VitalPane, touch its settings or autostart, or show a tray icon.
+
+use crate::probe::MonitorCfg;
+use crate::settings::{Anchor, Settings, Style, Theme};
+
+pub const TITLE: &str = "VitalPane demo";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Demo {
+    pub style: Style,
+    pub theme: Theme,
+    /// Top-left corner in points; centered on the screen when absent.
+    pub pos: Option<[f32; 2]>,
+    pub scale: f32,
+}
+
+/// `Some` when the arguments ask for demo mode. Names are matched
+/// case-insensitively; missing or unknown ones fall back to Card / Glass.
+pub fn parse(args: &[String]) -> Option<Demo> {
+    let i = args.iter().position(|a| a == "--demo")?;
+    let style = args
+        .get(i + 1)
+        .and_then(|n| Style::ALL.into_iter().find(|s| s.name().eq_ignore_ascii_case(n)))
+        .unwrap_or(Style::Card);
+    let theme = args
+        .get(i + 2)
+        .and_then(|n| Theme::ALL.into_iter().find(|t| t.name().eq_ignore_ascii_case(n)))
+        .unwrap_or(Theme::Glass);
+    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|j| args.get(j + 1));
+    let pos = value("--pos").and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
+    });
+    let scale = value("--scale").and_then(|v| v.parse::<f32>().ok()).filter(|s| (0.5..=3.0).contains(s)).unwrap_or(1.0);
+    Some(Demo { style, theme, pos, scale })
+}
+
+pub fn settings(d: Demo) -> Settings {
+    let mon = |name: &str, target: &str| MonitorCfg { name: name.into(), target: target.into() };
+    Settings {
+        style: d.style,
+        theme: d.theme,
+        anchor: if d.pos.is_some() { Anchor::Custom } else { Anchor::Center },
+        custom_pos: d.pos,
+        scale: d.scale,
+        opacity: 0.92,
+        monitors: vec![
+            mon("GitHub", "https://github.com"),
+            mon("Cloudflare DNS", "1.1.1.1"),
+            mon("Wikipedia", "https://www.wikipedia.org"),
+            mon("Old NAS", "10.255.255.1:445"),
+        ],
+        monitor_interval_s: 15,
+        notify_monitors: false,
+        alert_temps: false,
+        alert_ping: false,
+        check_updates: false,
+        ..Settings::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+    #[test]
+    fn no_flag_no_demo() {
+        assert!(parse(&args(&["VitalPane.exe"])).is_none());
+    }
+    #[test]
+    fn reads_style_and_theme() {
+        let d = parse(&args(&["x", "--demo", "compact", "NEON"])).unwrap();
+        assert_eq!((d.style, d.theme, d.pos, d.scale), (Style::Compact, Theme::Neon, None, 1.0));
+    }
+    #[test]
+    fn defaults_when_missing_or_unknown() {
+        let d = parse(&args(&["x", "--demo"])).unwrap();
+        assert_eq!((d.style, d.theme), (Style::Card, Theme::Glass));
+        let d = parse(&args(&["x", "--demo", "huge", "pink", "--scale", "99"])).unwrap();
+        assert_eq!((d.style, d.theme, d.scale), (Style::Card, Theme::Glass, 1.0));
+    }
+    #[test]
+    fn reads_position_and_scale() {
+        let d = parse(&args(&["x", "--demo", "card", "light", "--pos", "40, 60", "--scale", "1.5"])).unwrap();
+        assert_eq!((d.pos, d.scale), (Some([40.0, 60.0]), 1.5));
+        let s = settings(d);
+        assert_eq!((s.anchor, s.custom_pos, s.scale), (Anchor::Custom, Some([40.0, 60.0]), 1.5));
+    }
+    #[test]
+    fn demo_settings_are_quiet() {
+        let s = settings(parse(&args(&["x", "--demo", "strip", "forge"])).unwrap());
+        assert_eq!((s.style, s.theme, s.anchor), (Style::Strip, Theme::Forge, Anchor::Center));
+        assert!(!s.autostart && !s.notify_monitors && !s.check_updates);
+        assert_eq!(s.monitors.len(), 4);
+    }
+}

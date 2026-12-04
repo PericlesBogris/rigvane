@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/assets/icon.png" width="96" alt="VitalPane icon">
+<img src="assets/screenshots/hero.png" alt="VitalPane widgets on a desktop: two Card widgets with network graph, CPU, GPU, RAM, VRAM, ping and server status, and two Compact widgets">
 
 # VitalPane
 
@@ -29,6 +29,25 @@ whether your servers are up. Right on your desktop, from a single native exe.
 - **Stays out of the way.** Transparent, optionally click-through, always on top, lives in the tray.
 - **Native and light.** Rust and egui. No Electron, no browser engine.
 - **Open source**, MIT licensed, built and released by GitHub Actions from this repository.
+
+## Styles and themes
+
+<table>
+  <tr>
+    <td align="center"><img src="assets/screenshots/card.png" width="260" alt="Card style, Glass theme"><br><sub><b>Card</b> · Glass</sub></td>
+    <td align="center"><img src="assets/screenshots/card-neon.png" width="260" alt="Card style, Neon theme"><br><sub><b>Card</b> · Neon</sub></td>
+    <td align="center"><img src="assets/screenshots/card-light.png" width="260" alt="Card style, Light theme"><br><sub><b>Card</b> · Light</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/screenshots/compact.png" width="190" alt="Compact style, Midnight theme"><br><sub><b>Compact</b> · Midnight</sub></td>
+    <td align="center" colspan="2"><img src="assets/screenshots/hover.png" width="260" alt="Hovering SRV in the Compact style shows which servers are up and which are down"><br><sub>Hover over <b>SRV</b> to see which servers are up or down</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="assets/screenshots/minimal.png" alt="Minimal style, Forge theme: one line"><br><sub><b>Minimal</b> · Forge</sub><br><br>
+  <img src="assets/screenshots/strip.png" alt="Strip style, Glass theme: a thin bar for a screen edge"><br><sub><b>Strip</b> · Glass</sub>
+</p>
 
 ## Features
 

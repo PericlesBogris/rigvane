@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod demo;
 mod i18n;
 mod migrate;
 mod net;
@@ -162,7 +163,7 @@ fn build_tray() -> Option<Tray> {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, demo: Option<demo::Demo>) -> Self {
         install_fonts(&cc.egui_ctx);
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         cc.egui_ctx.all_styles_mut(|st| {
@@ -174,10 +175,10 @@ impl App {
             st.visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
         });
 
-        let s: Settings = cc
-            .storage
-            .and_then(|st| eframe::get_value(st, eframe::APP_KEY))
-            .unwrap_or_default();
+        let s: Settings = match demo {
+            Some(d) => demo::settings(d),
+            None => cc.storage.and_then(|st| eframe::get_value(st, eframe::APP_KEY)).unwrap_or_default(),
+        };
         i18n::set(s.language);
         let mut net = NetMonitor::new();
         net.tick(&s.iface, s.history_secs);
@@ -229,7 +230,7 @@ impl App {
             applied: None,
             net,
             last_tick: Instant::now(),
-            tray: build_tray(),
+            tray: if demo.is_some() { None } else { build_tray() },
             last_size: egui::Vec2::ZERO,
             last_monitor: None,
             autostart_error: None,
@@ -750,12 +751,16 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
-    platform::close_other_instances();
-    migrate::run();
+    let args: Vec<String> = std::env::args().collect();
+    let demo = demo::parse(&args);
+    if demo.is_none() {
+        platform::close_other_instances();
+        migrate::run();
+    }
     let size = egui::vec2(280.0, 200.0);
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_title("VitalPane")
+            .with_title(if demo.is_some() { demo::TITLE } else { "VitalPane" })
             .with_inner_size(size)
             .with_decorations(false)
             .with_transparent(true)
@@ -769,7 +774,9 @@ fn main() -> eframe::Result {
                 height: 64,
             })),
         persist_window: false,
+        // The demo keeps its own (throw-away) settings file.
+        persistence_path: demo.map(|_| std::env::temp_dir().join("VitalPane-demo").join("app.ron")),
         ..Default::default()
     };
-    eframe::run_native("VitalPane", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("VitalPane", options, Box::new(move |cc| Ok(Box::new(App::new(cc, demo)))))
 }
