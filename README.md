@@ -1,59 +1,95 @@
+<div align="center">
+
+<img src="app/assets/icon.png" width="96" alt="VitalPane icon">
+
 # VitalPane
 
-A small, transparent widget for Windows that shows your PC's vital signs:
-network speed, CPU, GPU, RAM and VRAM usage, temperatures, ping, and the
-status of servers and sites you watch. Written in Rust with egui.
+**Your PC's vital signs in one small, transparent widget for Windows.**
 
-> The app's interface is in Greek. An English translation may come later.
+Network speed, CPU, GPU, RAM and VRAM usage, CPU and GPU temperatures, ping, and
+whether your servers are up. Right on your desktop, from a single native exe.
+
+[![Latest release](https://img.shields.io/github/v/release/PericlesBogris/vitalpane?label=download&color=4fc3f7)](https://github.com/PericlesBogris/vitalpane/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/PericlesBogris/vitalpane/total?color=4cd964)](https://github.com/PericlesBogris/vitalpane/releases)
+[![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)](#download)
+[![License: MIT](https://img.shields.io/github/license/PericlesBogris/vitalpane)](LICENSE)
+[![Build](https://img.shields.io/github/actions/workflow/status/PericlesBogris/vitalpane/release.yml?label=build)](https://github.com/PericlesBogris/vitalpane/actions)
+
+[**Download VitalPane.exe**](https://github.com/PericlesBogris/vitalpane/releases/latest) · [Features](#features) · [Ryzen temperature](#cpu-temperature-on-amd-ryzen) · [Build](#build-from-source)
+
+</div>
+
+---
+
+## Why VitalPane
+
+- **One file, no installer.** Download `VitalPane.exe`, run it, done.
+- **Real Ryzen CPU temperature** without keeping LibreHardwareMonitor running in the background.
+- **Server monitoring built in.** Watch your sites over HTTP, TCP or ping and get a Windows notification when one goes down.
+- **Stays out of the way.** Transparent, optionally click-through, always on top, lives in the tray.
+- **Native and light.** Rust and egui. No Electron, no browser engine.
+- **Open source**, MIT licensed, built and released by GitHub Actions from this repository.
 
 ## Features
 
-- Network download/upload speed with a graph, session totals and peaks
-- CPU, GPU (NVIDIA), RAM and VRAM usage
-- CPU temperature on AMD Ryzen through the optional **VitalPane Sensor** (see below);
-  GPU temperature through the NVIDIA driver
-- Ping / latency graph with packet loss
-- Server and site monitoring (HTTP, TCP, ping) with notifications when they go down or come back
-- Alerts for high CPU/GPU temperature and high ping
-- Styles: Minimal, Compact, Card, Strip. Themes: Glass, Midnight, Neon, Forge, Mono, Light
-- 9 preset positions (taskbar aware) or free placement by dragging
-- Opacity, size, corners, MB/s or Mbps, network adapter choice
-- Always on top, click-through, start with Windows, tray icon, global shortcuts
-- Checks GitHub Releases for updates and installs them from inside the app
+| | |
+|---|---|
+| **Network** | Live download and upload with a graph, session totals and peaks, MB/s or Mbps, adapter choice (virtual adapters skipped automatically) |
+| **System** | CPU, GPU (NVIDIA), RAM and VRAM usage |
+| **Temperatures** | CPU on AMD Ryzen through the optional VitalPane Sensor, GPU through the NVIDIA driver |
+| **Ping** | Latency graph and packet loss to any host |
+| **Servers & sites** | HTTP, TCP (`host:port`) and ping checks, notifications when a site goes down or comes back |
+| **Alerts** | High CPU or GPU temperature, high ping or packet loss |
+| **Looks** | Styles: Minimal, Compact, Card, Strip. Themes: Glass, Midnight, Neon, Forge, Mono, Light |
+| **Placement** | 9 preset positions (taskbar aware) or drag it anywhere |
+| **Control** | Opacity, size, corners, always on top, click-through, start with Windows, global shortcuts |
+| **Languages** | English and Greek |
+| **Updates** | Checks GitHub Releases and updates itself from inside the app |
 
 Right-click or double-click the widget to open the settings.
+Shortcuts: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> shows or hides the widget, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd> opens the settings.
 
 ## Download
 
-Get `VitalPane.exe` from the [Releases](../../releases) page and run it. No installer is needed.
+1. Get **`VitalPane.exe`** from the [latest release](https://github.com/PericlesBogris/vitalpane/releases/latest).
+2. Run it. It appears in the bottom-right corner and in the tray.
 
-The exe is not code-signed, so Windows SmartScreen may warn that it comes from
-an unknown publisher. Choose **More info → Run anyway** if you trust this
-repository. You can also build it yourself (see below).
+Each release lists the file's **SHA-256**. Check it with `Get-FileHash .\VitalPane.exe` in PowerShell.
 
-## CPU temperature (AMD Ryzen)
+The exe is not code-signed yet, so Windows SmartScreen may say it comes from an
+unknown publisher. Choose **More info → Run anyway** if you trust this
+repository, or [build it yourself](#build-from-source).
+
+## CPU temperature on AMD Ryzen
 
 Windows does not give normal programs the CPU temperature of Ryzen processors.
-Reading it needs a kernel driver and administrator rights. VitalPane keeps the
+Reading it takes a kernel driver and administrator rights. VitalPane keeps the
 widget itself unprivileged and moves that one job into a tiny Windows service:
 
 1. Install **PawnIO**, a signed open-source driver, from [pawnio.eu](https://pawnio.eu).
-2. In VitalPane: Settings → «Τι δείχνει» → **Ενεργοποίηση θερμοκρασίας CPU**, then approve the UAC prompt.
+2. In VitalPane: **Settings → What it shows → Enable CPU temperature**, then approve the UAC prompt.
 
 This copies `VitalPaneSensor.exe` and the PawnIO module `AMDFamily17.bin` to
 `C:\Program Files\VitalPane\` and registers the `VitalPaneSensor` service
-(LocalSystem, starts with Windows). The service only reads the CPU temperature
-register (AMD family 17h to 1Ah: Ryzen, Threadripper) and writes the value to a
-local, read-only named pipe. It has no network access and accepts no input.
+(LocalSystem, starts with Windows, restarts itself if it fails). The service
+only reads the CPU temperature register (AMD family 17h to 1Ah: Ryzen,
+Threadripper) and writes the value to a local, read-only named pipe. It has no
+network access and accepts no input. It loads only Windows' own DLLs and PawnIO.
 
-**Απεγκατάσταση** on the same page removes the service and the files VitalPane
+**Uninstall** on the same page removes the service and the files VitalPane
 copied (the folder too, if nothing else is left in it). Uninstall the sensor
-before you delete `VitalPane.exe`.
+before you delete `VitalPane.exe`. To remove it by hand, run as administrator:
 
-Intel CPUs and systems without the sensor: VitalPane reads the CPU temperature
-from LibreHardwareMonitor or OpenHardwareMonitor when one of them is running.
+```powershell
+sc.exe stop VitalPaneSensor
+sc.exe delete VitalPaneSensor
+Remove-Item "$env:ProgramFiles\VitalPane" -Recurse
+```
 
-## Build
+Intel CPUs and PCs without the sensor: VitalPane reads the CPU temperature from
+LibreHardwareMonitor or OpenHardwareMonitor when one of them is running.
+
+## Build from source
 
 Needs Rust (stable, MSVC toolchain) and the Visual Studio C++ Build Tools.
 
@@ -67,7 +103,12 @@ A plain `cargo build -p vitalpane` also works, but that exe cannot install the s
 Tests: `cargo test --workspace`
 
 Releases: push a tag `vX.Y.Z` matching `version` in `Cargo.toml`. GitHub Actions
-builds `VitalPane.exe` and attaches it to the release.
+builds `VitalPane.exe` and attaches it, with its SHA-256, to the release.
+
+## Contributing
+
+Bug reports and ideas are welcome in [Issues](https://github.com/PericlesBogris/vitalpane/issues).
+If VitalPane is useful to you, a ⭐ helps other people find it.
 
 ## License
 
@@ -86,8 +127,10 @@ Third-party components:
 
 Το VitalPane είναι διάφανο widget για Windows που δείχνει ταχύτητα δικτύου,
 χρήση CPU/GPU/RAM, θερμοκρασίες, ping και την κατάσταση servers και sites.
-Κατέβασε το `VitalPane.exe` από τα Releases. Αν τα Windows εμφανίσουν
-προειδοποίηση SmartScreen, πάτησε «Περισσότερες πληροφορίες → Εκτέλεση».
+Κατέβασε το `VitalPane.exe` από τα [Releases](https://github.com/PericlesBogris/vitalpane/releases/latest).
+Αν τα Windows εμφανίσουν προειδοποίηση SmartScreen, πάτησε «Περισσότερες πληροφορίες → Εκτέλεση».
+
+Η γλώσσα αλλάζει από Settings → Appearance → Language → Ελληνικά.
 
 Για θερμοκρασία Ryzen: εγκατέστησε το PawnIO από το [pawnio.eu](https://pawnio.eu)
 και μετά Ρυθμίσεις → «Τι δείχνει» → «Ενεργοποίηση θερμοκρασίας CPU».

@@ -668,6 +668,66 @@ fn server_chip(p: &Painter, rect: Rect, name: &str, m: Option<&MonState>, pal: &
     p.text(pos2(rect.right() - 4.0 * k, cy), Align2::RIGHT_CENTER, right.0, semibold(10.0 * k), right.1);
 }
 
+/// Left x of every item in a Minimal / Strip widget.
+fn inline_layout(rect: Rect, s: &Settings, sh: &Show) -> Vec<(Item, f32)> {
+    let k = s.scale;
+    let strip = s.style == Style::Strip;
+    let mut x = rect.left() + if strip { 10.0 } else { 12.0 } * k;
+    let mut out = Vec::new();
+    for it in line_items(sh) {
+        out.push((it, x));
+        x += (inline_width(it, sh) + GAP) * k;
+        if strip && it == Item::Up {
+            x += (W_GRAPH + GAP) * k;
+        }
+    }
+    out
+}
+
+/// Where the "SRV n/m" summary sits, for the hover list. None in the Card
+/// style, which lists every server already.
+pub fn servers_rect(rect: Rect, s: &Settings, d: &Data) -> Option<Rect> {
+    let sh = show(s, d);
+    if !sh.servers || s.monitors.is_empty() {
+        return None;
+    }
+    let k = s.scale;
+    match s.style {
+        Style::Minimal | Style::Strip => inline_layout(rect, s, &sh)
+            .into_iter()
+            .find(|(it, _)| *it == Item::Servers)
+            .map(|(it, x)| Rect::from_min_max(pos2(x - 4.0 * k, rect.top()), pos2(x + (inline_width(it, &sh) + 4.0) * k, rect.bottom()))),
+        Style::Compact => line_items(&sh).iter().position(|it| *it == Item::Servers).map(|i| {
+            let top = rect.top() + 6.0 * k + ROW_H * k * i as f32;
+            Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + ROW_H * k))
+        }),
+        Style::Card => None,
+    }
+}
+
+const LIST_W: f32 = 260.0;
+const LIST_PAD: f32 = 10.0;
+
+/// Size of the hover list of servers (unscaled points).
+pub fn server_list_size(s: &Settings) -> Vec2 {
+    vec2(LIST_W, LIST_PAD * 2.0 + CHIP_H * s.monitors.len().max(1) as f32)
+}
+
+/// The hover list: one row per server, up / down / waiting.
+pub fn draw_server_list(p: &Painter, rect: Rect, s: &Settings, mons: &[MonState]) {
+    let pal = s.theme.palette();
+    let bg = Settings { opacity: s.opacity.max(0.92), ..s.clone() };
+    background(p, rect, &bg, &pal);
+    for (i, cfg) in s.monitors.iter().enumerate() {
+        let state = mons.iter().find(|m| m.target.trim() == cfg.target.trim());
+        let r = Rect::from_min_size(
+            pos2(rect.left() + LIST_PAD, rect.top() + LIST_PAD + CHIP_H * i as f32),
+            vec2(rect.width() - LIST_PAD * 2.0, CHIP_H),
+        );
+        server_chip(p, r, &cfg.name, state, &pal, 1.0);
+    }
+}
+
 // ------------------------------------------------------------------ main draw
 
 pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
@@ -681,21 +741,15 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
             let strip = s.style == Style::Strip;
             let cy = rect.center().y;
             let size = if strip { 12.5 } else { 14.0 } * k;
-            let mut x = rect.left() + if strip { 10.0 } else { 12.0 } * k;
-            let items = line_items(&sh);
-            for (i, it) in items.iter().enumerate() {
+            for (i, (it, x)) in inline_layout(rect, s, &sh).into_iter().enumerate() {
                 if i > 0 {
                     sep(p, x - GAP * k / 2.0, rect, &pal, if strip { 4.0 * k } else { 7.0 * k });
                 }
-                inline_item(p, x, cy, *it, d, s, &sh, &pal, size);
-                x += (inline_width(*it, &sh) + GAP) * k;
-                if strip && *it == Item::Up {
-                    let g = Rect::from_min_max(
-                        pos2(x - GAP * k * 0.5, rect.top() + 5.0 * k),
-                        pos2(x - GAP * k * 0.5 + W_GRAPH * k, rect.bottom() - 5.0 * k),
-                    );
+                inline_item(p, x, cy, it, d, s, &sh, &pal, size);
+                if strip && it == Item::Up {
+                    let gx = x + (inline_width(it, &sh) + GAP * 0.5) * k;
+                    let g = Rect::from_min_max(pos2(gx, rect.top() + 5.0 * k), pos2(gx + W_GRAPH * k, rect.bottom() - 5.0 * k));
                     graph(p, g, d.net, &pal);
-                    x += (W_GRAPH + GAP) * k;
                 }
             }
             if strip && sh.net && s.show_totals {
@@ -831,5 +885,51 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::probe::MonitorCfg;
+
+    fn with_servers(style: Style) -> Settings {
+        Settings {
+            style,
+            show_monitors: true,
+            monitors: vec![MonitorCfg { name: "a".into(), target: "example.com".into() }],
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn servers_rect_inside_widget() {
+        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
+        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[] };
+        for style in [Style::Minimal, Style::Strip, Style::Compact] {
+            let s = with_servers(style);
+            let rect = Rect::from_min_size(Pos2::ZERO, size(&s, &d));
+            let r = servers_rect(rect, &s, &d).expect("servers shown");
+            assert!(rect.expand(1.0).contains_rect(r), "{style:?}: {r:?} not in {rect:?}");
+            assert!(r.width() > 20.0 && r.height() > 10.0);
+        }
+    }
+
+    #[test]
+    fn servers_rect_none_without_servers_or_in_card() {
+        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
+        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[] };
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 200.0));
+        assert!(servers_rect(rect, &with_servers(Style::Card), &d).is_none());
+        let none = Settings { monitors: Vec::new(), ..with_servers(Style::Minimal) };
+        assert!(servers_rect(rect, &none, &d).is_none());
+    }
+
+    #[test]
+    fn server_list_grows_with_servers() {
+        let one = with_servers(Style::Minimal);
+        let mut two = one.clone();
+        two.monitors.push(MonitorCfg { name: "b".into(), target: "b.example".into() });
+        assert!(server_list_size(&two).y > server_list_size(&one).y);
     }
 }

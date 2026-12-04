@@ -556,6 +556,37 @@ impl eframe::App for App {
         let data = overlay::Data { net: &self.net, sys: &self.snap, ping: &self.ping_snap, mons: &self.mon_snap };
         overlay::draw(ui.painter(), rect, &self.s, &data);
 
+        // Hovering the "SRV n/m" summary shows every server in a small popup,
+        // gone as soon as the pointer leaves it.
+        let srv = overlay::servers_rect(rect, &self.s, &data);
+        let hovering = match (srv, ctx.pointer_hover_pos()) {
+            (Some(r), Some(p)) => r.contains(p) && !self.s.click_through,
+            _ => false,
+        };
+        if let (true, Some(r), Some(win)) = (hovering, srv, ctx.input(|i| i.viewport().outer_rect)) {
+            let list = overlay::server_list_size(&self.s);
+            let x = win.left() + r.left();
+            // Above the widget when there is room, otherwise below it.
+            let y = if win.top() - list.y - 6.0 >= 0.0 { win.top() - list.y - 6.0 } else { win.bottom() + 6.0 };
+            let (s, mons) = (self.s.clone(), self.mon_snap.clone());
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("vitalpane-servers"),
+                ViewportBuilder::default()
+                    .with_title("VitalPane · servers")
+                    .with_decorations(false)
+                    .with_transparent(true)
+                    .with_resizable(false)
+                    .with_taskbar(false)
+                    .with_has_shadow(false)
+                    .with_always_on_top()
+                    .with_mouse_passthrough(true)
+                    .with_active(false)
+                    .with_inner_size(list)
+                    .with_position(egui::pos2(x, y)),
+                |ui, _class| overlay::draw_server_list(ui.painter(), ui.max_rect(), &s, &mons),
+            );
+        }
+
         // Task Manager button (registered after the overlay so it wins the click)
         if let Some(br) = overlay::taskmgr_rect(rect, &self.s) {
             let b = ui.interact(br, ui.scope_id().with("taskmgr"), Sense::click());

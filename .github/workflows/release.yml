@@ -12,11 +12,12 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions pinned to commit SHAs (tag in the comment).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Test
         run: cargo test --workspace --locked
@@ -25,14 +26,30 @@ jobs:
         shell: pwsh
         run: ./build.ps1
 
-      - uses: actions/upload-artifact@v4
+      - name: SHA-256
+        id: sha
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist/VitalPane.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  VitalPane.exe" | Set-Content -Encoding ascii dist/VitalPane.exe.sha256
+          "hash=$h" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: VitalPane
-          path: dist/VitalPane.exe
+          path: |
+            dist/VitalPane.exe
+            dist/VitalPane.exe.sha256
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          files: dist/VitalPane.exe
+          files: |
+            dist/VitalPane.exe
+            dist/VitalPane.exe.sha256
+          body: |
+            **SHA-256** of `VitalPane.exe`: `${{ steps.sha.outputs.hash }}`
+
+            Check it in PowerShell: `Get-FileHash .\VitalPane.exe`
           generate_release_notes: true
