@@ -1,0 +1,103 @@
+//! Owns the hardware handles and produces one `Reading` per tick.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use vitalpane_proto::{tdie_offset, Reading, Status};
+
+use crate::cpu::cpu_identity;
+use crate::pawnio::{pawnio_dll_path, PawnIo};
+use crate::pci_mutex::PciMutex;
+use crate::{decode_family_model, held_reading, is_supported, sample, Sample, SmnReader};
+
+const RETRY: Duration = Duration::from_secs(30);
+
+pub struct Engine {
+    module: PathBuf,
+    supported: bool,
+    offset: f32,
+    lock: Option<PciMutex>,
+    io: Option<PawnIo>,
+    no_backend: Status,
+    detail: String,
+    last_try: Option<Instant>,
+    /// Last published sample and when it was taken (not repeated holds).
+    last: Option<(Reading, Instant)>,
+}
+
+impl Engine {
+    /// `module` is the path of AMDFamily17.bin.
+    pub fn new(module: PathBuf) -> Self {
+        let (vendor, brand, eax) = cpu_identity();
+        let (family, _) = decode_family_model(eax);
+        Self {
+            module,
+            supported: is_supported(&vendor, family),
+            offset: tdie_offset(&brand),
+            lock: PciMutex::new(),
+            io: None,
+            no_backend: Status::NoPawnio,
+            detail: String::new(),
+            last_try: None,
+            last: None,
+        }
+    }
+
+    fn connect(&mut self) {
+        if self.io.is_some() || self.last_try.is_some_and(|t| t.elapsed() < RETRY) {
+            return;
+        }
+        self.last_try = Some(Instant::now());
+        let Some(dll) = pawnio_dll_path() else {
+            self.no_backend = Status::NoPawnio;
+            self.detail = "Το PawnIO δεν είναι εγκατεστημένο.".into();
+            return;
+        };
+        let module = match std::fs::read(&self.module) {
+            Ok(m) => m,
+            Err(e) => {
+                self.no_backend = Status::Error;
+                self.detail = format!("{}: {e}", self.module.display());
+                return;
+            }
+        };
+        match PawnIo::open(&dll, &module) {
+            Ok(io) => self.io = Some(io),
+            Err(e) => {
+                // PawnIO is installed but could not be used (e.g. not elevated).
+                self.no_backend = Status::Error;
+                self.detail = e;
+            }
+        }
+    }
+
+    /// The reading to publish now (the previous one when the bus was busy).
+    pub fn tick(&mut self) -> Reading {
+        let version = env!("CARGO_PKG_VERSION").to_string();
+        if !self.supported {
+            return Reading { version, status: Status::Unsupported, cpu_c: None, detail: "Ο επεξεργαστής δεν υποστηρίζεται.".into() };
+        }
+        if self.lock.is_none() {
+            return Reading { version, status: Status::Error, cpu_c: None, detail: "Global\\Access_PCI".into() };
+        }
+        self.connect();
+        let lock = self.lock.as_ref().expect("checked above");
+        let reader = self.io.as_mut().map(|io| io as &mut dyn SmnReader);
+        let r = match sample(reader, lock, self.offset, self.no_backend.clone()) {
+            Sample::Skip => return held_reading(self.last.as_ref().map(|(r, at)| (r.clone(), at.elapsed()))),
+            Sample::Reading(mut r) => {
+                if self.io.is_none() {
+                    r.detail = self.detail.clone();
+                }
+                r
+            }
+        };
+        // A failing driver gets reopened on the next retry.
+        if r.status == Status::Error && self.io.is_some() {
+            self.io = None;
+            self.last_try = Some(Instant::now());
+        }
+        self.last = Some((r.clone(), Instant::now()));
+        r
+    }
+}

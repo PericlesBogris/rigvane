@@ -1,0 +1,1186 @@
+//! The settings window: sidebar navigation + pages of setting rows,
+//! in the spirit of the Windows 11 Settings app.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use egui::{
+    pos2, vec2, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin,
+    Rect, Response, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui,
+};
+
+use crate::net::NetMonitor;
+use crate::overlay::{self, regular, semibold};
+use crate::probe::{kind_of, Kind, MonState, MonitorCfg, PingState};
+use crate::settings::{Anchor, Iface, Settings, Style, TaskMgrButton, Theme, Units};
+use crate::sys::SysSnap;
+use crate::update;
+
+// ------------------------------------------------------------------ palette
+
+pub const ACCENT: Color32 = Color32::from_rgb(79, 195, 247);
+const ACCENT_DIM: Color32 = Color32::from_rgb(33, 92, 120);
+const BG: Color32 = Color32::from_rgb(17, 19, 24);
+const SIDEBAR: Color32 = Color32::from_rgb(12, 13, 17);
+const CARD: Color32 = Color32::from_rgb(26, 29, 36);
+const CARD_HI: Color32 = Color32::from_rgb(32, 36, 45);
+const BORDER: Color32 = Color32::from_rgb(38, 42, 51);
+const TEXT: Color32 = Color32::from_rgb(232, 234, 238);
+const SUB: Color32 = Color32::from_rgb(139, 147, 161);
+const GOOD: Color32 = Color32::from_rgb(76, 217, 100);
+const WARN: Color32 = Color32::from_rgb(255, 183, 0);
+const BAD: Color32 = Color32::from_rgb(255, 92, 82);
+
+/// Set by main when the Segoe Fluent / MDL2 icon font could be loaded.
+pub static HAS_ICONS: AtomicBool = AtomicBool::new(false);
+
+fn icon_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("icons".into()))
+}
+
+fn has_icons() -> bool {
+    HAS_ICONS.load(Ordering::Relaxed)
+}
+
+// Segoe Fluent Icons / MDL2 Assets code points
+mod ic {
+    pub const PALETTE: &str = "\u{E790}";
+    pub const MONITOR: &str = "\u{E7F4}";
+    pub const CHART: &str = "\u{E9D2}";
+    pub const NETWORK: &str = "\u{E968}";
+    pub const GLOBE: &str = "\u{E774}";
+    pub const BELL: &str = "\u{EA8F}";
+    pub const KEYBOARD: &str = "\u{E765}";
+    pub const SYNC: &str = "\u{E895}";
+    pub const ADD: &str = "\u{E710}";
+    pub const DELETE: &str = "\u{E74D}";
+    pub const REFRESH: &str = "\u{E72C}";
+    pub const INFO: &str = "\u{E946}";
+    pub const WARNING: &str = "\u{E7BA}";
+    pub const POWER: &str = "\u{E7E8}";
+    pub const MINIMIZE: &str = "\u{E921}";
+    pub const OPEN: &str = "\u{E8A7}";
+    pub const DOWNLOAD: &str = "\u{E896}";
+}
+
+// ------------------------------------------------------------------ public API
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Page {
+    #[default]
+    Appearance,
+    Position,
+    Metrics,
+    Network,
+    Servers,
+    Alerts,
+    Shortcuts,
+    Updates,
+}
+
+impl Page {
+    const ALL: [Page; 8] = [
+        Page::Appearance,
+        Page::Position,
+        Page::Metrics,
+        Page::Network,
+        Page::Servers,
+        Page::Alerts,
+        Page::Shortcuts,
+        Page::Updates,
+    ];
+    fn title(self) -> &'static str {
+        match self {
+            Page::Appearance => "Εμφάνιση",
+            Page::Position => "Θέση",
+            Page::Metrics => "Τι δείχνει",
+            Page::Network => "Δίκτυο & ping",
+            Page::Servers => "Servers & sites",
+            Page::Alerts => "Ειδοποιήσεις",
+            Page::Shortcuts => "Tray & συντομεύσεις",
+            Page::Updates => "Ενημερώσεις",
+        }
+    }
+    fn subtitle(self) -> &'static str {
+        match self {
+            Page::Appearance => "Στυλ, χρώματα και μέγεθος του widget.",
+            Page::Position => "Πού κάθεται το widget στην οθόνη και πώς συμπεριφέρεται.",
+            Page::Metrics => "Διάλεξε ποιες τιμές εμφανίζονται.",
+            Page::Network => "Μονάδες, κάρτα δικτύου και ping.",
+            Page::Servers => "Έλεγχος ότι τα sites και οι servers σου είναι online.",
+            Page::Alerts => "Ειδοποιήσεις των Windows για θερμοκρασίες και σύνδεση.",
+            Page::Shortcuts => "Πλήκτρα, tray, Task Manager και εκκίνηση.",
+            Page::Updates => "Έκδοση και αυτόματες ενημερώσεις από το GitHub.",
+        }
+    }
+    fn icon(self) -> &'static str {
+        match self {
+            Page::Appearance => ic::PALETTE,
+            Page::Position => ic::MONITOR,
+            Page::Metrics => ic::CHART,
+            Page::Network => ic::NETWORK,
+            Page::Servers => ic::GLOBE,
+            Page::Alerts => ic::BELL,
+            Page::Shortcuts => ic::KEYBOARD,
+            Page::Updates => ic::SYNC,
+        }
+    }
+}
+
+pub enum Action {
+    None,
+    ResetTotals,
+    Quit,
+    ToTray,
+    RunChecks,
+    TestToast,
+    CheckUpdate,
+    InstallUpdate,
+    InstallSensor,
+    UninstallSensor,
+    OpenUrl(String),
+}
+
+pub struct Live<'a> {
+    pub net: &'a NetMonitor,
+    pub snap: &'a SysSnap,
+    pub ping: &'a PingState,
+    pub mons: &'a [MonState],
+    pub update: &'a update::Status,
+    pub sensor: &'a crate::sensor_install::SensorView,
+    pub sensor_op: &'a crate::sensor_install::SensorOp,
+    pub autostart_error: Option<&'a str>,
+}
+
+impl Live<'_> {
+    fn data(&self) -> overlay::Data<'_> {
+        overlay::Data { net: self.net, sys: self.snap, ping: self.ping, mons: self.mons }
+    }
+}
+
+// ------------------------------------------------------------------ building blocks
+
+fn apply_style(ui: &mut Ui) {
+    let st = ui.style_mut();
+    st.spacing.item_spacing = vec2(8.0, 8.0);
+    st.spacing.button_padding = vec2(14.0, 7.0);
+    st.spacing.interact_size.y = 30.0;
+    st.spacing.slider_width = 200.0;
+    st.spacing.combo_width = 240.0;
+    let v = &mut st.visuals;
+    v.panel_fill = BG;
+    v.extreme_bg_color = Color32::from_rgb(13, 15, 19);
+    v.selection.bg_fill = ACCENT_DIM;
+    v.selection.stroke = Stroke::new(1.0, ACCENT);
+    v.hyperlink_color = ACCENT;
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+        &mut v.widgets.noninteractive,
+    ] {
+        w.corner_radius = CornerRadius::same(6);
+    }
+    v.widgets.inactive.bg_fill = Color32::from_rgb(38, 42, 51);
+    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(38, 42, 51);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(48, 53, 64));
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    v.widgets.hovered.bg_fill = Color32::from_rgb(47, 52, 64);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(47, 52, 64);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(70, 78, 94));
+    v.widgets.active.bg_fill = ACCENT_DIM;
+    v.widgets.active.weak_bg_fill = ACCENT_DIM;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, SUB);
+    v.window_fill = CARD;
+    v.window_stroke = Stroke::new(1.0, BORDER);
+}
+
+fn icon(ui: &mut Ui, glyph: &str, size: f32, color: Color32) {
+    if has_icons() {
+        ui.label(RichText::new(glyph).font(icon_font(size)).color(color));
+    }
+}
+
+/// Button with an optional leading icon glyph.
+fn icon_button(ui: &mut Ui, glyph: &str, text: &str, primary: bool) -> Response {
+    icon_button_sized(ui, glyph, text, primary, None, TEXT)
+}
+
+fn icon_button_sized(ui: &mut Ui, glyph: &str, text: &str, primary: bool, min: Option<egui::Vec2>, fg: Color32) -> Response {
+    let mut job = egui::text::LayoutJob::default();
+    let col = if primary { Color32::from_rgb(8, 22, 30) } else { fg };
+    if has_icons() {
+        job.append(glyph, 0.0, egui::TextFormat { font_id: icon_font(13.0), color: col, valign: Align::Center, ..Default::default() });
+        job.append("  ", 0.0, egui::TextFormat { font_id: regular(13.0), color: col, valign: Align::Center, ..Default::default() });
+    }
+    job.append(text, 0.0, egui::TextFormat { font_id: semibold(13.0), color: col, valign: Align::Center, ..Default::default() });
+    let mut b = egui::Button::new(job).corner_radius(CornerRadius::same(6));
+    if primary {
+        b = b.fill(ACCENT);
+    }
+    if let Some(m) = min {
+        b = b.min_size(m);
+    }
+    ui.add(b)
+}
+
+fn page_header(ui: &mut Ui, page: Page) {
+    ui.label(RichText::new(page.title()).font(semibold(26.0)).color(TEXT));
+    ui.add_space(2.0);
+    ui.label(RichText::new(page.subtitle()).font(regular(13.0)).color(SUB));
+    ui.add_space(14.0);
+}
+
+fn group(ui: &mut Ui, title: &str) {
+    ui.add_space(16.0);
+    ui.label(RichText::new(title).font(semibold(14.0)).color(TEXT));
+    ui.add_space(2.0);
+}
+
+fn card_frame() -> Frame {
+    Frame::new()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(16, 12))
+}
+
+/// One Windows-11-style setting row: title + description on the left,
+/// control on the right.
+fn row(ui: &mut Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut Ui)) {
+    card_frame().show(ui, |ui| {
+        let w = ui.available_width();
+        ui.set_width(w);
+        let top = ui.cursor().min;
+        let left_w = (w - 310.0).max(200.0);
+
+        // measure the text block so it can be centred against the controls
+        let p = ui.painter();
+        let tg = p.layout_no_wrap(title.to_string(), semibold(13.5), TEXT);
+        let dg = desc.map(|d| p.layout(d.to_string(), regular(11.5), SUB, left_w));
+        let gap = 3.0;
+        let text_h = tg.size().y + dg.as_ref().map_or(0.0, |g| gap + g.size().y);
+        let h = text_h.max(34.0);
+        let y0 = top.y + (h - text_h) / 2.0;
+        let th = tg.size().y;
+        p.galley(pos2(top.x, y0), tg, TEXT);
+        if let Some(g) = dg {
+            p.galley(pos2(top.x, y0 + th + gap), g, SUB);
+        }
+
+        // controls: right-aligned, vertically centred
+        let mut right = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(pos2(top.x + left_w, top.y), pos2(top.x + w, top.y + h)))
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        control(&mut right);
+        let used_h = h.max(right.min_rect().height());
+        ui.allocate_rect(Rect::from_min_size(top, vec2(w, used_h)), Sense::hover());
+    });
+    ui.add_space(2.0);
+}
+
+/// Windows-style switch.
+fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
+    let size = vec2(42.0, 22.0);
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let enabled = ui.is_enabled();
+    let bg = lerp_color(Color32::from_rgb(46, 50, 60), ACCENT, t);
+    let bg = if enabled { bg } else { bg.gamma_multiply(0.45) };
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(11), bg);
+    if !*on {
+        p.rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, Color32::from_rgb(78, 85, 100)), StrokeKind::Inside);
+    }
+    let r = if resp.hovered() && enabled { 8.0 } else { 7.0 };
+    let x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
+    let knob = if *on { Color32::from_rgb(10, 24, 32) } else { Color32::from_rgb(200, 205, 214) };
+    p.circle_filled(pos2(x, rect.center().y), r, if enabled { knob } else { knob.gamma_multiply(0.5) });
+    resp
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
+}
+
+/// Pill-shaped segmented control.
+fn segmented<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) {
+    let pad = 3.0;
+    let font = semibold(12.5);
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|(_, l)| ui.painter().layout_no_wrap(l.to_string(), font.clone(), TEXT).size().x + 26.0)
+        .collect();
+    let total = widths.iter().sum::<f32>() + pad * 2.0;
+    let (rect, base) = ui.allocate_exact_size(vec2(total, 32.0), Sense::hover());
+    let p = ui.painter().clone();
+    p.rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(13, 15, 19));
+    p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, BORDER), StrokeKind::Inside);
+    let mut x = rect.left() + pad;
+    for (i, (v, label)) in options.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(x, rect.top() + pad), vec2(widths[i], rect.height() - pad * 2.0));
+        let resp = ui.interact(r, base.id.with(i), Sense::click());
+        let sel = *value == *v;
+        if sel {
+            p.rect_filled(r, CornerRadius::same(6), ACCENT_DIM);
+            p.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+        } else if resp.hovered() {
+            p.rect_filled(r, CornerRadius::same(6), Color32::from_rgb(34, 38, 47));
+        }
+        p.text(r.center(), Align2::CENTER_CENTER, *label, font.clone(), if sel { Color32::WHITE } else { SUB });
+        if resp.clicked() {
+            *value = v.clone();
+        }
+        x += widths[i];
+    }
+}
+
+fn slider_f32(
+    ui: &mut Ui,
+    v: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    fmt: impl Fn(f64) -> String + 'static,
+) -> Response {
+    ui.add(egui::Slider::new(v, range).trailing_fill(true).custom_formatter(move |x, _| fmt(x)))
+}
+
+fn pill(ui: &mut Ui, text: &str, color: Color32) {
+    let g = ui.painter().layout_no_wrap(text.to_string(), semibold(11.5), color);
+    let size = g.size() + vec2(18.0, 8.0);
+    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::same(255), color.gamma_multiply(0.16));
+    p.rect_stroke(r, CornerRadius::same(255), Stroke::new(1.0, color.gamma_multiply(0.5)), StrokeKind::Inside);
+    p.galley(r.center() - g.size() / 2.0, g, color);
+}
+
+fn keycap(ui: &mut Ui, key: &str) {
+    let g = ui.painter().layout_no_wrap(key.to_string(), semibold(12.0), TEXT);
+    let size = vec2(g.size().x + 16.0, 26.0);
+    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r.translate(vec2(0.0, 2.0)), CornerRadius::same(5), Color32::from_rgb(8, 9, 12));
+    p.rect_filled(r, CornerRadius::same(5), Color32::from_rgb(44, 48, 58));
+    p.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0, Color32::from_rgb(64, 70, 84)), StrokeKind::Inside);
+    p.galley(r.center() - g.size() / 2.0, g, TEXT);
+}
+
+fn note(ui: &mut Ui, glyph: &str, color: Color32, text: &str) {
+    Frame::new()
+        .fill(color.gamma_multiply(0.08))
+        .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                icon(ui, glyph, 15.0, color);
+                ui.add(egui::Label::new(RichText::new(text).font(regular(12.0)).color(TEXT.gamma_multiply(0.9))).wrap());
+            });
+        });
+    ui.add_space(2.0);
+}
+
+// ------------------------------------------------------------------ sidebar
+
+fn app_logo(ui: &mut Ui, size: f32) {
+    let id = egui::Id::new("np-logo");
+    let tex = ui.ctx().data_mut(|d| d.get_temp::<egui::TextureHandle>(id));
+    let tex = tex.unwrap_or_else(|| {
+        let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], &crate::platform::icon_rgba(64));
+        let t = ui.ctx().load_texture("np-logo", img, egui::TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
+        t
+    });
+    ui.add(egui::Image::new(&tex).fit_to_exact_size(vec2(size, size)));
+}
+
+fn sidebar(ui: &mut Ui, page: &mut Page, action: &mut Action) {
+    ui.horizontal(|ui| {
+        app_logo(ui, 36.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(1.0);
+            ui.label(RichText::new("VitalPane").font(semibold(17.0)).color(TEXT));
+            ui.label(RichText::new(format!("v{}", update::VERSION)).font(regular(11.0)).color(SUB));
+        });
+    });
+    ui.add_space(22.0);
+
+    for pg in Page::ALL {
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+        let sel = *page == pg;
+        let p = ui.painter();
+        if sel {
+            p.rect_filled(rect, CornerRadius::same(7), Color32::from_rgb(30, 36, 46));
+            p.rect_filled(
+                Rect::from_min_size(pos2(rect.left(), rect.center().y - 9.0), vec2(3.0, 18.0)),
+                CornerRadius::same(2),
+                ACCENT,
+            );
+        } else if resp.hovered() {
+            p.rect_filled(rect, CornerRadius::same(7), Color32::from_rgb(22, 25, 32));
+        }
+        let mut x = rect.left() + 14.0;
+        if has_icons() {
+            p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, pg.icon(), icon_font(15.0), if sel { ACCENT } else { SUB });
+            x += 28.0;
+        }
+        p.text(
+            pos2(x, rect.center().y),
+            Align2::LEFT_CENTER,
+            pg.title(),
+            if sel { semibold(13.5) } else { regular(13.5) },
+            if sel { TEXT } else { SUB },
+        );
+        if resp.clicked() {
+            *page = pg;
+        }
+        ui.add_space(1.0);
+    }
+
+    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+        let w = ui.available_width();
+        ui.label(RichText::new("Το Χ κλείνει μόνο αυτό το παράθυρο.").font(regular(10.5)).color(SUB.gamma_multiply(0.8)));
+        ui.add_space(4.0);
+        if icon_button_sized(ui, ic::POWER, "Έξοδος", false, Some(vec2(w, 34.0)), BAD)
+            .on_hover_text("Κλείνει τελείως το VitalPane")
+            .clicked()
+        {
+            *action = Action::Quit;
+        }
+        if icon_button_sized(ui, ic::MINIMIZE, "Όλα στο tray", false, Some(vec2(w, 34.0)), TEXT)
+            .on_hover_text("Κρύβει widget και ρυθμίσεις")
+            .clicked()
+        {
+            *action = Action::ToTray;
+        }
+    });
+}
+
+// ------------------------------------------------------------------ previews
+
+/// Draw the real widget, scaled to fit inside `area`.
+fn draw_preview(ui: &Ui, area: Rect, s: &Settings, live: &Live, max_scale: f32) {
+    let mut ps = s.clone();
+    ps.scale = 1.0;
+    let base = overlay::size(&ps, &live.data());
+    let fit = ((area.width() * 0.92) / base.x).min((area.height() * 0.86) / base.y).min(max_scale).max(0.2);
+    ps.scale = fit;
+    let size = overlay::size(&ps, &live.data());
+    let r = Rect::from_center_size(area.center(), size);
+    let painter = ui.painter().with_clip_rect(area);
+    overlay::draw(&painter, r, &ps, &live.data());
+}
+
+/// Soft "desktop wallpaper" gradient.
+fn backdrop(p: &egui::Painter, r: Rect) {
+    let mut mesh = egui::epaint::Mesh::default();
+    let tl = Color32::from_rgb(36, 52, 78);
+    let br = Color32::from_rgb(58, 34, 62);
+    let mid = Color32::from_rgb(28, 32, 44);
+    mesh.colored_vertex(r.left_top(), tl);
+    mesh.colored_vertex(r.right_top(), mid);
+    mesh.colored_vertex(r.right_bottom(), br);
+    mesh.colored_vertex(r.left_bottom(), mid);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    p.add(egui::Shape::mesh(mesh));
+}
+
+// ------------------------------------------------------------------ pages
+
+fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
+    // live preview
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 200.0), Sense::hover());
+    {
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(10), CARD);
+        backdrop(&p.with_clip_rect(rect.shrink(1.0)), rect.shrink(1.0));
+        p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, BORDER), StrokeKind::Inside);
+        p.text(
+            rect.left_top() + vec2(14.0, 12.0),
+            Align2::LEFT_TOP,
+            "ΖΩΝΤΑΝΗ ΠΡΟΕΠΙΣΚΟΠΗΣΗ",
+            semibold(10.5),
+            Color32::from_white_alpha(150),
+        );
+    }
+    draw_preview(ui, Rect::from_min_max(rect.min + vec2(10.0, 30.0), rect.max - vec2(10.0, 10.0)), s, live, s.scale.min(1.2));
+
+    group(ui, "Στυλ");
+    let gap = 10.0;
+    let cols = if ui.available_width() > 600.0 { 4 } else { 2 };
+    let tw = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
+    egui::Grid::new("styles").spacing(vec2(gap, gap)).show(ui, |ui| {
+        for (i, st) in Style::ALL.iter().enumerate() {
+            let (rect, resp) = ui.allocate_exact_size(vec2(tw, 132.0), Sense::click());
+            let sel = s.style == *st;
+            let p = ui.painter().clone();
+            p.rect_filled(rect, CornerRadius::same(10), if resp.hovered() { CARD_HI } else { CARD });
+            let prev = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(rect.width() - 16.0, 76.0));
+            p.rect_filled(prev, CornerRadius::same(7), Color32::from_rgb(13, 15, 20));
+            let mut ps = s.clone();
+            ps.style = *st;
+            draw_preview(ui, prev, &ps, live, 0.8);
+            p.text(pos2(rect.left() + 12.0, prev.bottom() + 10.0), Align2::LEFT_TOP, st.name(), semibold(13.5), TEXT);
+            p.text(pos2(rect.left() + 12.0, prev.bottom() + 29.0), Align2::LEFT_TOP, st.hint(), regular(10.5), SUB);
+            p.rect_stroke(
+                rect,
+                CornerRadius::same(10),
+                if sel { Stroke::new(2.0, ACCENT) } else { Stroke::new(1.0, BORDER) },
+                StrokeKind::Inside,
+            );
+            if resp.clicked() {
+                s.style = *st;
+            }
+            if (i + 1) % cols == 0 {
+                ui.end_row();
+            }
+        }
+    });
+
+    group(ui, "Θέμα");
+    let cols = if ui.available_width() > 600.0 { 6 } else { 3 };
+    let tw = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
+    egui::Grid::new("themes").spacing(vec2(gap, gap)).show(ui, |ui| {
+        for (i, th) in Theme::ALL.iter().enumerate() {
+            let pal = th.palette();
+            let (rect, resp) = ui.allocate_exact_size(vec2(tw, 76.0), Sense::click());
+            let sel = s.theme == *th;
+            let p = ui.painter();
+            p.rect_filled(rect, CornerRadius::same(10), pal.bg);
+            let g = Rect::from_min_max(rect.left_top() + vec2(10.0, 12.0), rect.right_top() + vec2(-10.0, 40.0));
+            for (j, (col, phase)) in [(pal.up, 1.7f32), (pal.down, 0.0)].iter().enumerate() {
+                let pts: Vec<egui::Pos2> = (0..14)
+                    .map(|k| {
+                        let t = k as f32 / 13.0;
+                        let y = ((t * 6.0 + phase).sin() * 0.5 + 0.5) * (0.7 - j as f32 * 0.25) + 0.15;
+                        pos2(g.left() + t * g.width(), g.bottom() - y * g.height())
+                    })
+                    .collect();
+                p.add(egui::Shape::line(pts, Stroke::new(1.8, *col)));
+            }
+            p.text(pos2(rect.left() + 10.0, rect.bottom() - 9.0), Align2::LEFT_BOTTOM, th.name(), semibold(12.5), pal.text);
+            p.rect_stroke(
+                rect,
+                CornerRadius::same(10),
+                if sel {
+                    Stroke::new(2.0, ACCENT)
+                } else if resp.hovered() {
+                    Stroke::new(1.0, Color32::from_gray(120))
+                } else {
+                    Stroke::new(1.0, BORDER)
+                },
+                StrokeKind::Inside,
+            );
+            if resp.clicked() {
+                s.theme = *th;
+            }
+            if (i + 1) % cols == 0 {
+                ui.end_row();
+            }
+        }
+    });
+
+    group(ui, "Μέγεθος & υλικό");
+    row(ui, "Διαφάνεια φόντου", Some("Πόσο συμπαγές είναι το φόντο του widget."), |ui| {
+        slider_f32(ui, &mut s.opacity, 0.2..=1.0, |v| format!("{:.0}%", v * 100.0));
+    });
+    row(ui, "Μέγεθος", Some("Κλίμακα όλου του widget."), |ui| {
+        slider_f32(ui, &mut s.scale, 0.75..=2.0, |v| format!("{:.0}%", v * 100.0));
+    });
+    row(ui, "Στρογγύλεμα γωνιών", None, |ui| {
+        slider_f32(ui, &mut s.corner, 0.0..=20.0, |v| format!("{v:.0} px"));
+    });
+}
+
+fn monitor_picker(ui: &mut Ui, s: &mut Settings) {
+    let w = ui.available_width().min(440.0);
+    let h = w * 0.56;
+    let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), h + 40.0), Sense::hover());
+    let screen = Rect::from_min_size(pos2(outer.center().x - w / 2.0, outer.top() + 6.0), vec2(w, h));
+    let p = ui.painter().clone();
+    let bezel = screen.expand(7.0);
+    p.rect_filled(bezel, CornerRadius::same(14), Color32::from_rgb(30, 33, 40));
+    backdrop(&p.with_clip_rect(screen), screen);
+    p.rect_stroke(bezel, CornerRadius::same(14), Stroke::new(1.0, Color32::from_rgb(58, 63, 74)), StrokeKind::Inside);
+    p.rect_filled(
+        Rect::from_center_size(pos2(screen.center().x, bezel.bottom() + 8.0), vec2(34.0, 16.0)),
+        CornerRadius::ZERO,
+        Color32::from_rgb(30, 33, 40),
+    );
+    p.rect_filled(
+        Rect::from_center_size(pos2(screen.center().x, bezel.bottom() + 18.0), vec2(124.0, 6.0)),
+        CornerRadius::same(3),
+        Color32::from_rgb(42, 46, 55),
+    );
+    // taskbar
+    p.rect_filled(
+        Rect::from_min_max(pos2(screen.left(), screen.bottom() - 14.0), screen.right_bottom()),
+        CornerRadius::ZERO,
+        Color32::from_rgba_unmultiplied(10, 12, 16, 220),
+    );
+    let area = Rect::from_min_max(screen.min + vec2(14.0, 14.0), screen.max - vec2(14.0, 26.0));
+    let size = vec2(w * 0.17, w * 0.085);
+    for rowa in Anchor::GRID.iter() {
+        for a in rowa.iter() {
+            let (fx, fy) = a.factors().unwrap_or((0.0, 0.0));
+            let c = pos2(
+                area.left() + size.x / 2.0 + (area.width() - size.x) * fx,
+                area.top() + size.y / 2.0 + (area.height() - size.y) * fy,
+            );
+            let r = Rect::from_center_size(c, size);
+            let resp = ui.interact(r, ui.id().with(("anchor", a.name())), Sense::click());
+            let sel = s.anchor == *a;
+            let (fill, stroke) = if sel {
+                (ACCENT, Stroke::new(1.0, Color32::WHITE))
+            } else if resp.hovered() {
+                (Color32::from_white_alpha(70), Stroke::new(1.0, Color32::from_white_alpha(150)))
+            } else {
+                (Color32::from_white_alpha(20), Stroke::new(1.0, Color32::from_white_alpha(55)))
+            };
+            p.rect_filled(r, CornerRadius::same(5), fill);
+            p.rect_stroke(r, CornerRadius::same(5), stroke, StrokeKind::Inside);
+            if resp.clicked() {
+                s.anchor = *a;
+            }
+            resp.on_hover_text(a.name());
+        }
+    }
+}
+
+fn page_position(ui: &mut Ui, s: &mut Settings) {
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        monitor_picker(ui, s);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(s.anchor.name()).font(semibold(15.0)).color(TEXT));
+            ui.label(RichText::new("Κλικ σε μια θέση, ή σύρε το widget με το ποντίκι.").font(regular(11.5)).color(SUB));
+        });
+        ui.add_space(2.0);
+    });
+    ui.add_space(4.0);
+
+    let mut free = s.anchor == Anchor::Custom;
+    row(ui, "Ελεύθερη θέση", Some("Το widget μένει όπου το άφησες με σύρσιμο."), |ui| {
+        if toggle(ui, &mut free).changed() {
+            s.anchor = if free { Anchor::Custom } else { Anchor::BottomRight };
+        }
+    });
+    row(ui, "Απόσταση από την άκρη", Some("Κενό ανάμεσα στο widget και την άκρη της οθόνης ή το taskbar."), |ui| {
+        ui.add_enabled_ui(s.anchor != Anchor::Custom, |ui| {
+            slider_f32(ui, &mut s.margin, 0.0..=80.0, |v| format!("{v:.0} px"));
+        });
+    });
+
+    group(ui, "Συμπεριφορά");
+    row(ui, "Πάντα από πάνω", Some("Μένει πάνω από όλα τα παράθυρα."), |ui| {
+        toggle(ui, &mut s.always_on_top);
+    });
+    row(ui, "Τα κλικ περνάνε από μέσα", Some("Το widget αγνοεί το ποντίκι. Ρυθμίσεις μόνο από το tray ή με Ctrl+Alt+M."), |ui| {
+        toggle(ui, &mut s.click_through);
+    });
+    row(ui, "Κρυμμένο widget", Some("Μένει μόνο το εικονίδιο στο tray."), |ui| {
+        toggle(ui, &mut s.hidden);
+    });
+}
+
+fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
+    let has_gpu = live.snap.gpu.is_some();
+    group(ui, "Δίκτυο");
+    row(ui, "Ταχύτητα δικτύου", Some("Download και upload σε πραγματικό χρόνο, με γράφημα."), |ui| {
+        toggle(ui, &mut s.show_net);
+    });
+    row(ui, "Ping", Some("Καθυστέρηση και απώλεια πακέτων. Ο στόχος αλλάζει στη σελίδα «Δίκτυο & ping»."), |ui| {
+        toggle(ui, &mut s.show_ping);
+    });
+    row(ui, "Servers & sites", Some("Σύνοψη για το αν είναι online τα sites που παρακολουθείς."), |ui| {
+        toggle(ui, &mut s.show_monitors);
+    });
+
+    group(ui, "Hardware");
+    row(ui, "CPU", Some("Χρήση επεξεργαστή."), |ui| {
+        toggle(ui, &mut s.show_cpu);
+    });
+    row(ui, "GPU", Some(if has_gpu { "Χρήση κάρτας γραφικών και κατανάλωση." } else { "Δεν βρέθηκε κάρτα NVIDIA." }), |ui| {
+        ui.add_enabled_ui(has_gpu, |ui| {
+            toggle(ui, &mut s.show_gpu);
+        });
+    });
+    row(ui, "RAM", Some("Μνήμη σε χρήση από το σύνολο."), |ui| {
+        toggle(ui, &mut s.show_ram);
+    });
+    row(ui, "VRAM", Some("Μνήμη της κάρτας γραφικών (στο στυλ Card)."), |ui| {
+        ui.add_enabled_ui(has_gpu, |ui| {
+            toggle(ui, &mut s.show_vram);
+        });
+    });
+    row(ui, "Θερμοκρασίες", Some("Δίπλα σε CPU και GPU. Κίτρινο από 70°C, κόκκινο από 82°C."), |ui| {
+        toggle(ui, &mut s.show_temps);
+    });
+
+    group(ui, "Το σύστημά σου");
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        egui::Grid::new("hw").num_columns(2).spacing(vec2(22.0, 8.0)).show(ui, |ui| {
+            let kv = |ui: &mut Ui, k: &str, v: String| {
+                ui.label(RichText::new(k).font(regular(12.0)).color(SUB));
+                ui.label(RichText::new(v).font(semibold(12.5)).color(TEXT));
+                ui.end_row();
+            };
+            kv(ui, "Επεξεργαστής", if live.snap.cpu_name.is_empty() { "…".into() } else { live.snap.cpu_name.clone() });
+            kv(ui, "Κάρτα γραφικών", live.snap.gpu.as_ref().map(|g| g.name.clone()).unwrap_or_else(|| "Δεν βρέθηκε NVIDIA".into()));
+            kv(
+                ui,
+                "Θερμοκρασία CPU",
+                match live.snap.cpu_temp {
+                    Some(t) => format!("{t:.0}°C · {}", live.snap.cpu_temp_source),
+                    None => "Δεν υπάρχει πηγή".into(),
+                },
+            );
+        });
+    });
+    ui.add_space(4.0);
+    sensor_section(ui, live, action);
+}
+
+fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
+    use crate::sensor_install::{SensorOp, SensorView};
+    group(ui, "Αισθητήρας θερμοκρασίας");
+    let working = matches!(live.sensor_op, SensorOp::Working);
+    let (status, col) = match live.sensor {
+        SensorView::NotBundled => ("Δεν περιέχεται σε αυτό το build".to_string(), WARN),
+        SensorView::NoPawnio { .. } => ("Λείπει το PawnIO".to_string(), WARN),
+        SensorView::NotInstalled => ("Δεν είναι ενεργός".to_string(), SUB),
+        SensorView::NotResponding => ("Εγκατεστημένος, χωρίς απόκριση".to_string(), WARN),
+        SensorView::Running { version, needs_update: false } => (format!("Λειτουργεί · v{version}"), GOOD),
+        SensorView::Running { version, needs_update: true } => (format!("Παλιά έκδοση v{version}"), WARN),
+        SensorView::Error(e) => (e.clone(), BAD),
+    };
+    row(
+        ui,
+        "VitalPane Sensor",
+        Some("Μικρή υπηρεσία των Windows που διαβάζει μόνο τη θερμοκρασία του AMD Ryzen μέσω PawnIO. Το widget μένει χωρίς δικαιώματα διαχειριστή."),
+        |ui| pill(ui, &status, col),
+    );
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(!working, |ui| match live.sensor {
+            SensorView::NotBundled => {}
+            SensorView::NoPawnio { installed } => {
+                if icon_button(ui, ic::OPEN, "Λήψη PawnIO", true).clicked() {
+                    *action = Action::OpenUrl("https://pawnio.eu".into());
+                }
+                if *installed && icon_button(ui, ic::DELETE, "Απεγκατάσταση", false).clicked() {
+                    *action = Action::UninstallSensor;
+                }
+            }
+            SensorView::NotInstalled => {
+                if icon_button(ui, ic::DOWNLOAD, "Ενεργοποίηση θερμοκρασίας CPU", true).clicked() {
+                    *action = Action::InstallSensor;
+                }
+            }
+            SensorView::Running { needs_update, .. } => {
+                if *needs_update && icon_button(ui, ic::REFRESH, "Ενημέρωση αισθητήρα", true).clicked() {
+                    *action = Action::InstallSensor;
+                }
+                if icon_button(ui, ic::DELETE, "Απεγκατάσταση", false).clicked() {
+                    *action = Action::UninstallSensor;
+                }
+            }
+            SensorView::NotResponding | SensorView::Error(_) => {
+                if icon_button(ui, ic::REFRESH, "Επανεγκατάσταση", true).clicked() {
+                    *action = Action::InstallSensor;
+                }
+                if icon_button(ui, ic::DELETE, "Απεγκατάσταση", false).clicked() {
+                    *action = Action::UninstallSensor;
+                }
+            }
+        });
+    });
+    match live.sensor_op {
+        SensorOp::Working => note(ui, ic::INFO, ACCENT, "Περιμένει την έγκριση των Windows (UAC)…"),
+        SensorOp::Cancelled => note(ui, ic::INFO, SUB, "Ακυρώθηκε."),
+        SensorOp::Failed(e) => note(ui, ic::WARNING, BAD, e),
+        SensorOp::Done | SensorOp::Idle => {}
+    }
+    match live.sensor {
+        SensorView::NoPawnio { .. } => note(
+            ui,
+            ic::INFO,
+            ACCENT,
+            "Το PawnIO είναι ο υπογεγραμμένος driver που επιτρέπει την ανάγνωση της θερμοκρασίας. Εγκατέστησέ το από το pawnio.eu και μετά ενεργοποίησε τον αισθητήρα.",
+        ),
+        SensorView::NotInstalled => note(
+            ui,
+            ic::INFO,
+            ACCENT,
+            "Η ενεργοποίηση ζητά άδεια διαχειριστή μία φορά και αντιγράφει τον αισθητήρα στο Program Files\\VitalPane. Χωρίς αυτόν, το VitalPane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει.",
+        ),
+        _ => {}
+    }
+}
+
+fn page_network(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
+    group(ui, "Μέτρηση");
+    row(ui, "Μονάδες", Some("Bytes ανά δευτερόλεπτο ή bits (όπως η ταχύτητα της γραμμής σου)."), |ui| {
+        segmented(ui, &mut s.units, &[(Units::Bytes, "MB/s"), (Units::Bits, "Mbps")]);
+    });
+    row(ui, "Κάρτα δικτύου", Some("Το «Αυτόματα» αγνοεί εικονικές κάρτες (WSL, Docker, Tailscale, VPN) για να μη μετράει διπλά."), |ui| {
+        let current = match &s.iface {
+            Iface::Auto => "Αυτόματα".to_string(),
+            Iface::All => "Όλες".to_string(),
+            Iface::Named(n) => n.clone(),
+        };
+        egui::ComboBox::from_id_salt("iface").width(240.0).selected_text(current).show_ui(ui, |ui| {
+            ui.selectable_value(&mut s.iface, Iface::Auto, "Αυτόματα (φυσικές κάρτες)");
+            ui.selectable_value(&mut s.iface, Iface::All, "Όλες");
+            ui.separator();
+            for (name, _) in &live.net.interfaces {
+                ui.selectable_value(&mut s.iface, Iface::Named(name.clone()), name);
+            }
+        });
+    });
+    row(ui, "Ανανέωση", Some("Πόσο συχνά διαβάζονται οι τιμές."), |ui| {
+        segmented(ui, &mut s.interval_ms, &[(500u64, "0.5 s"), (1000, "1 s"), (2000, "2 s")]);
+    });
+    row(ui, "Ιστορικό γραφήματος", Some("Πόσα δείγματα χωράει το γράφημα."), |ui| {
+        let mut h = s.history_secs as f32;
+        if slider_f32(ui, &mut h, 20.0..=180.0, |v| format!("{v:.0}")).changed() {
+            s.history_secs = h as usize;
+        }
+    });
+    row(ui, "Σύνολα συνεδρίας & peak", Some("Πόσα δεδομένα πέρασαν από τότε που άνοιξε το VitalPane."), |ui| {
+        toggle(ui, &mut s.show_totals);
+        if ui.button("Μηδενισμός").clicked() {
+            *action = Action::ResetTotals;
+        }
+    });
+
+    group(ui, "Ping");
+    row(ui, "Στόχος", Some("IP ή domain, π.χ. 1.1.1.1, 8.8.8.8 ή ο server σου."), |ui| {
+        toggle(ui, &mut s.show_ping);
+        ui.add(TextEdit::singleline(&mut s.ping_target).desired_width(180.0).margin(vec2(8.0, 6.0)));
+    });
+    let p = live.ping;
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let stat = |ui: &mut Ui, label: &str, value: String, col: Color32| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(RichText::new(label).font(regular(11.0)).color(SUB));
+                    ui.label(RichText::new(value).font(semibold(22.0)).color(col));
+                });
+                ui.add_space(30.0);
+            };
+            let now_col = match p.last {
+                None => BAD,
+                Some(m) if m < 60.0 => GOOD,
+                Some(m) if m < 130.0 => WARN,
+                _ => BAD,
+            };
+            let now = match (p.last, p.resolved) {
+                (Some(m), _) => format!("{m:.0} ms"),
+                (None, true) => "timeout".into(),
+                _ => "—".into(),
+            };
+            stat(ui, "Τώρα", now, now_col);
+            stat(ui, "Μέσος όρος", p.avg.map(|m| format!("{m:.0} ms")).unwrap_or_else(|| "—".into()), TEXT);
+            stat(ui, "Απώλεια", format!("{:.0}%", p.loss_pct), if p.loss_pct > 0.0 { WARN } else { TEXT });
+        });
+        if p.samples > 0 && !p.resolved {
+            ui.label(RichText::new("Δεν βρέθηκε ο host.").font(regular(11.5)).color(BAD));
+        }
+    });
+}
+
+fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
+    ui.horizontal(|ui| {
+        if icon_button(ui, ic::ADD, "Προσθήκη", true).clicked() {
+            s.monitors.push(MonitorCfg { name: "Νέο site".into(), target: "https://".into() });
+        }
+        if icon_button(ui, ic::REFRESH, "Έλεγχος τώρα", false).clicked() {
+            *action = Action::RunChecks;
+        }
+    });
+    ui.add_space(8.0);
+
+    let mut remove: Option<usize> = None;
+    for (i, m) in s.monitors.iter_mut().enumerate() {
+        let st = live.mons.iter().find(|x| x.target.trim() == m.target.trim());
+        let (dot, status) = match st.and_then(|x| x.up) {
+            Some(true) => (GOOD, st.and_then(|x| x.ms).map(|v| format!("Online · {v:.0} ms")).unwrap_or_else(|| "Online".into())),
+            Some(false) => (BAD, "Offline".to_string()),
+            None => (SUB, "Αναμονή…".to_string()),
+        };
+        ui.push_id(i, |ui| {
+            card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(16.0, 30.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 5.5, dot);
+                    ui.painter().circle_stroke(r.center(), 9.0, Stroke::new(2.0, dot.gamma_multiply(0.25)));
+                    ui.add(
+                        TextEdit::singleline(&mut m.name)
+                            .font(semibold(14.5))
+                            .desired_width(200.0)
+                            .frame(Frame::NONE)
+                            .margin(vec2(4.0, 4.0)),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let del = if has_icons() {
+                            egui::Button::new(RichText::new(ic::DELETE).font(icon_font(13.0)).color(SUB)).frame(false)
+                        } else {
+                            egui::Button::new(RichText::new("×").color(SUB)).frame(false)
+                        };
+                        if ui.add(del).on_hover_text("Αφαίρεση").clicked() {
+                            remove = Some(i);
+                        }
+                        ui.add_space(4.0);
+                        pill(ui, &status, dot);
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(24.0);
+                    let kind = match kind_of(&m.target) {
+                        Kind::Http => "HTTP",
+                        Kind::Tcp => "TCP",
+                        Kind::Ping => "PING",
+                    };
+                    pill(ui, kind, ACCENT);
+                    ui.add(
+                        TextEdit::singleline(&mut m.target)
+                            .desired_width(ui.available_width())
+                            .margin(vec2(8.0, 6.0))
+                            .hint_text("https://site.gr  ·  host:port  ·  IP"),
+                    );
+                });
+                if let Some(st) = st {
+                    if !st.detail.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.add_space(24.0);
+                            ui.label(RichText::new(&st.detail).font(regular(11.0)).color(SUB));
+                        });
+                    }
+                }
+            });
+        });
+        ui.add_space(2.0);
+    }
+    if let Some(i) = remove {
+        s.monitors.remove(i);
+    }
+    if s.monitors.is_empty() {
+        note(ui, ic::INFO, ACCENT, "Δεν υπάρχουν servers. Πάτα «Προσθήκη».");
+    }
+
+    group(ui, "Ρυθμίσεις ελέγχου");
+    row(ui, "Έλεγχος κάθε", None, |ui| {
+        let mut v = s.monitor_interval_s as f32;
+        let r = slider_f32(ui, &mut v, 30.0..=600.0, |x| {
+            if x >= 60.0 {
+                format!("{:.1} λεπτά", x / 60.0)
+            } else {
+                format!("{x:.0} s")
+            }
+        });
+        if r.changed() {
+            s.monitor_interval_s = v as u64;
+        }
+    });
+    row(ui, "Ειδοποίηση όταν πέφτει ή επανέρχεται", Some("Ένα «offline» μετράει μετά από 2 αποτυχημένους ελέγχους στη σειρά."), |ui| {
+        toggle(ui, &mut s.notify_monitors);
+    });
+    row(ui, "Εμφάνιση στο widget", None, |ui| {
+        toggle(ui, &mut s.show_monitors);
+    });
+    ui.add_space(4.0);
+    note(
+        ui,
+        ic::INFO,
+        ACCENT,
+        "https://… ελέγχει τη σελίδα. host:port ελέγχει σύνδεση TCP (π.χ. example.com:22 για SSH). Σκέτο host ή IP κάνει ping. Απαντήσεις 401/403/429 μετράνε ως online: ο server απαντά, απλώς μπλοκάρει bots.",
+    );
+}
+
+fn page_alerts(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
+    group(ui, "Θερμοκρασίες");
+    row(ui, "Ειδοποίηση υψηλής θερμοκρασίας", Some("Για CPU και GPU."), |ui| {
+        toggle(ui, &mut s.alert_temps);
+    });
+    let cpu_desc = if live.snap.cpu_temp.is_none() { Some("Θέλει τον αισθητήρα θερμοκρασίας (σελίδα «Τι δείχνει»).") } else { None };
+    row(ui, "Όριο CPU", cpu_desc, |ui| {
+        ui.add_enabled_ui(s.alert_temps, |ui| {
+            slider_f32(ui, &mut s.cpu_alert_c, 60.0..=100.0, |v| format!("{v:.0} °C"));
+        });
+    });
+    row(ui, "Όριο GPU", None, |ui| {
+        ui.add_enabled_ui(s.alert_temps, |ui| {
+            slider_f32(ui, &mut s.gpu_alert_c, 60.0..=95.0, |v| format!("{v:.0} °C"));
+        });
+    });
+
+    group(ui, "Σύνδεση");
+    row(ui, "Υψηλό ping ή απώλεια σύνδεσης", Some("Όταν ο μέσος όρος περάσει το όριο ή χαθούν πάνω από τα μισά πακέτα."), |ui| {
+        toggle(ui, &mut s.alert_ping);
+    });
+    row(ui, "Όριο ping", None, |ui| {
+        ui.add_enabled_ui(s.alert_ping, |ui| {
+            slider_f32(ui, &mut s.ping_alert_ms, 50.0..=500.0, |v| format!("{v:.0} ms"));
+        });
+    });
+
+    group(ui, "Δοκιμή");
+    row(
+        ui,
+        "Δοκιμαστική ειδοποίηση",
+        Some("Η ίδια ειδοποίηση δεν ξαναβγαίνει πριν περάσουν 10 λεπτά ή πριν πέσει η τιμή κάτω από το όριο."),
+        |ui| {
+            if icon_button(ui, ic::BELL, "Αποστολή", false).clicked() {
+                *action = Action::TestToast;
+            }
+        },
+    );
+}
+
+fn page_shortcuts(ui: &mut Ui, s: &mut Settings, live: &Live) {
+    group(ui, "Συντομεύσεις");
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let line = |ui: &mut Ui, keys: &[&str], what: &str| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(34.0);
+                ui.allocate_ui_with_layout(vec2(230.0, 30.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_width(230.0);
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    for (i, k) in keys.iter().enumerate() {
+                        if i > 0 {
+                            ui.label(RichText::new("+").color(SUB));
+                        }
+                        keycap(ui, k);
+                    }
+                });
+                ui.label(RichText::new(what).font(regular(13.0)).color(TEXT));
+            });
+        };
+        line(ui, &["Ctrl", "Alt", "N"], "Εμφάνιση / απόκρυψη widget");
+        line(ui, &["Ctrl", "Alt", "M"], "Άνοιγμα / κλείσιμο ρυθμίσεων");
+        line(ui, &["Κλικ στο tray"], "Ρυθμίσεις");
+        line(ui, &["Μεσαίο κλικ στο tray"], "Εμφάνιση / απόκρυψη widget");
+        line(ui, &["Δεξί κλικ στο tray"], "Μενού: Task Manager, ενημέρωση, έξοδος");
+        line(ui, &["Δεξί κλικ στο widget"], "Ρυθμίσεις");
+    });
+
+    group(ui, "Task Manager");
+    row(ui, "Κουμπί στο widget", Some("Κλικ στο εικονίδιο ανοίγει τον Task Manager."), |ui| {
+        segmented(
+            ui,
+            &mut s.taskmgr_button,
+            &[(TaskMgrButton::Off, "Κρυφό"), (TaskMgrButton::Hover, "Στο hover"), (TaskMgrButton::Always, "Πάντα")],
+        );
+    });
+
+    group(ui, "Εκκίνηση");
+    row(ui, "Εκκίνηση μαζί με τα Windows", Some("Ανοίγει αυτόματα όταν συνδέεσαι."), |ui| {
+        toggle(ui, &mut s.autostart);
+    });
+    if let Some(e) = live.autostart_error {
+        note(ui, ic::WARNING, BAD, &format!("Αποτυχία autostart: {e}"));
+    }
+}
+
+fn page_updates(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            app_logo(ui, 48.0);
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(format!("VitalPane {}", update::VERSION)).font(semibold(18.0)).color(TEXT));
+                let (msg, col) = match live.update {
+                    update::Status::Idle => ("Δεν έχει γίνει έλεγχος".to_string(), SUB),
+                    update::Status::Checking => ("Έλεγχος…".to_string(), SUB),
+                    update::Status::UpToDate => ("Έχεις την τελευταία έκδοση".to_string(), GOOD),
+                    update::Status::Available { version, .. } => (format!("Διαθέσιμη η έκδοση {version}"), ACCENT),
+                    update::Status::Downloading => ("Λήψη και εγκατάσταση…".to_string(), ACCENT),
+                    update::Status::Error(e) => (e.clone(), WARN),
+                };
+                pill(ui, &msg, col);
+            });
+        });
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if let update::Status::Available { asset_api: Some(_), version, .. } = live.update {
+                if icon_button(ui, ic::DOWNLOAD, &format!("Εγκατάσταση {version}"), true).clicked() {
+                    *action = Action::InstallUpdate;
+                }
+            }
+            if icon_button(ui, ic::REFRESH, "Έλεγχος τώρα", false).clicked() {
+                *action = Action::CheckUpdate;
+            }
+            if icon_button(ui, ic::OPEN, "Releases", false).clicked() {
+                let url = match live.update {
+                    update::Status::Available { page, .. } if !page.is_empty() => page.clone(),
+                    _ => format!("https://github.com/{}/releases", update::REPO),
+                };
+                *action = Action::OpenUrl(url);
+            }
+        });
+    });
+    ui.add_space(4.0);
+    row(ui, "Αυτόματος έλεγχος", Some("Κατά την εκκίνηση και κάθε 6 ώρες."), |ui| {
+        toggle(ui, &mut s.check_updates);
+    });
+}
+
+// ------------------------------------------------------------------ entry point
+
+pub fn settings_ui(ui: &mut Ui, s: &mut Settings, live: &Live, page: &mut Page) -> Action {
+    let mut action = Action::None;
+    apply_style(ui);
+
+    egui::Panel::left("np-nav")
+        .exact_size(224.0)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin { left: 14, right: 14, top: 18, bottom: 14 }))
+        .show(ui, |ui| sidebar(ui, page, &mut action));
+
+    egui::CentralPanel::default().frame(Frame::new().fill(BG)).show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .id_salt(("page", *page as u8))
+            .show(ui, |ui| {
+                Frame::new()
+                    .inner_margin(Margin { left: 32, right: 32, top: 26, bottom: 30 })
+                    .show(ui, |ui| {
+                        let w = ui.available_width().min(760.0);
+                        ui.set_max_width(w);
+                        ui.set_width(w);
+                        page_header(ui, *page);
+                        match *page {
+                            Page::Appearance => page_appearance(ui, s, live),
+                            Page::Position => page_position(ui, s),
+                            Page::Metrics => page_metrics(ui, s, live, &mut action),
+                            Page::Network => page_network(ui, s, live, &mut action),
+                            Page::Servers => page_servers(ui, s, live, &mut action),
+                            Page::Alerts => page_alerts(ui, s, live, &mut action),
+                            Page::Shortcuts => page_shortcuts(ui, s, live),
+                            Page::Updates => page_updates(ui, s, live, &mut action),
+                        }
+                    });
+            });
+    });
+
+    action
+}

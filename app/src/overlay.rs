@@ -1,0 +1,834 @@
+use egui::{
+    epaint::Mesh, pos2, vec2, Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Pos2,
+    Rect, Shape, Stroke, StrokeKind, Vec2,
+};
+
+use crate::net::{fmt_rate, fmt_total, NetMonitor};
+use crate::probe::{MonState, PingState};
+use crate::settings::{Palette, Settings, Style, TaskMgrButton, Units};
+use crate::sys::SysSnap;
+
+/// Everything the widget can display.
+pub struct Data<'a> {
+    pub net: &'a NetMonitor,
+    pub sys: &'a SysSnap,
+    pub ping: &'a PingState,
+    pub mons: &'a [MonState],
+}
+
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("semibold".into()))
+}
+pub fn regular(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+fn with_alpha(c: Color32, a: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+const GOOD: Color32 = Color32::from_rgb(76, 217, 100);
+const WARN: Color32 = Color32::from_rgb(255, 183, 0);
+const BAD: Color32 = Color32::from_rgb(255, 82, 72);
+
+fn heat_color(t: f32, pal: &Palette) -> Color32 {
+    if t >= 82.0 {
+        BAD
+    } else if t >= 70.0 {
+        WARN
+    } else {
+        pal.text
+    }
+}
+
+fn ping_color(ms: Option<f32>) -> Color32 {
+    match ms {
+        None => BAD,
+        Some(m) if m < 60.0 => GOOD,
+        Some(m) if m < 130.0 => WARN,
+        _ => BAD,
+    }
+}
+
+fn ping_str(ms: Option<f32>, resolved: bool) -> String {
+    match ms {
+        Some(m) if m < 1.0 => "<1".into(),
+        Some(m) => format!("{m:.0}"),
+        None if !resolved => "DNS".into(),
+        None => "—".into(),
+    }
+}
+
+fn gb(bytes: u64) -> f64 {
+    bytes as f64 / 1024f64.powi(3)
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    if s.chars().count() > n {
+        s.chars().take(n.saturating_sub(1)).collect::<String>() + "…"
+    } else {
+        s.to_string()
+    }
+}
+
+// ------------------------------------------------------------------ what to show
+
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    Down,
+    Up,
+    Ping,
+    Cpu,
+    Gpu,
+    Ram,
+    Vram,
+    Servers,
+}
+
+struct Show {
+    net: bool,
+    ping: bool,
+    cpu: bool,
+    gpu: bool,
+    ram: bool,
+    vram: bool,
+    temps: bool,
+    servers: bool,
+}
+
+fn show(s: &Settings, d: &Data) -> Show {
+    let has_gpu = d.sys.gpu.is_some();
+    let mut sh = Show {
+        net: s.show_net,
+        ping: s.show_ping && !s.ping_target.trim().is_empty(),
+        cpu: s.show_cpu,
+        gpu: s.show_gpu && has_gpu,
+        ram: s.show_ram,
+        vram: s.show_vram && s.show_gpu && has_gpu,
+        temps: s.show_temps,
+        servers: s.show_monitors && !s.monitors.is_empty(),
+    };
+    if !(sh.net || sh.cpu || sh.gpu || sh.ram || sh.ping || sh.servers) {
+        sh.net = true; // never render an empty widget
+    }
+    sh
+}
+
+/// Items drawn in a row (Minimal / Strip) or as rows (Compact).
+fn line_items(sh: &Show) -> Vec<Item> {
+    let mut v = Vec::new();
+    if sh.net {
+        v.push(Item::Down);
+        v.push(Item::Up);
+    }
+    if sh.ping {
+        v.push(Item::Ping);
+    }
+    if sh.cpu {
+        v.push(Item::Cpu);
+    }
+    if sh.gpu {
+        v.push(Item::Gpu);
+    }
+    if sh.ram {
+        v.push(Item::Ram);
+    }
+    if sh.servers {
+        v.push(Item::Servers);
+    }
+    v
+}
+
+/// Tiles in the Card style.
+fn tile_items(sh: &Show) -> Vec<Item> {
+    let mut v = Vec::new();
+    if sh.cpu {
+        v.push(Item::Cpu);
+    }
+    if sh.gpu {
+        v.push(Item::Gpu);
+    }
+    if sh.ram {
+        v.push(Item::Ram);
+    }
+    if sh.vram {
+        v.push(Item::Vram);
+    }
+    if sh.ping {
+        v.push(Item::Ping);
+    }
+    v
+}
+
+// Inline segment widths (Minimal / Strip), base units.
+const GAP: f32 = 16.0;
+const W_GRAPH: f32 = 110.0;
+const W_TOTALS: f32 = 150.0;
+const W_BTN: f32 = 26.0;
+
+fn inline_width(item: Item, sh: &Show) -> f32 {
+    match item {
+        Item::Down | Item::Up => 96.0,
+        Item::Ping => 84.0,
+        Item::Cpu | Item::Gpu => {
+            if sh.temps {
+                106.0
+            } else {
+                74.0
+            }
+        }
+        Item::Ram | Item::Vram => 80.0,
+        Item::Servers => 84.0,
+    }
+}
+
+// Card geometry, base units.
+const CARD_W: f32 = 280.0;
+const CARD_PAD: f32 = 14.0;
+const CARD_HEADER: f32 = 22.0;
+const CARD_NUMS: f32 = 24.0;
+const CARD_GRAPH: f32 = 54.0;
+const CARD_TOTALS: f32 = 20.0;
+const TILE_H: f32 = 54.0;
+const TILE_GAP: f32 = 8.0;
+const CHIP_H: f32 = 22.0;
+
+const ROW_H: f32 = 21.0;
+
+fn gutter(s: &Settings) -> f32 {
+    if s.taskmgr_button == TaskMgrButton::Always && s.style != Style::Card {
+        W_BTN
+    } else {
+        0.0
+    }
+}
+
+/// Window size for the current settings, in points.
+pub fn size(s: &Settings, d: &Data) -> Vec2 {
+    let sh = show(s, d);
+    let k = s.scale;
+    let v = match s.style {
+        Style::Minimal => {
+            let items = line_items(&sh);
+            let w: f32 = items.iter().map(|i| inline_width(*i, &sh)).sum::<f32>()
+                + GAP * (items.len().saturating_sub(1)) as f32
+                + 24.0
+                + gutter(s);
+            vec2(w, 30.0)
+        }
+        Style::Strip => {
+            let items = line_items(&sh);
+            let mut w: f32 = items.iter().map(|i| inline_width(*i, &sh)).sum::<f32>()
+                + GAP * (items.len().saturating_sub(1)) as f32
+                + 20.0
+                + gutter(s);
+            if sh.net {
+                w += W_GRAPH + GAP;
+                if s.show_totals {
+                    w += W_TOTALS;
+                }
+            }
+            vec2(w, 24.0)
+        }
+        Style::Compact => {
+            let rows = line_items(&sh).len() as f32;
+            vec2(if sh.temps { 170.0 } else { 140.0 } + gutter(s), rows * ROW_H + 12.0)
+        }
+        Style::Card => {
+            let mut h = CARD_PAD * 2.0 + CARD_HEADER;
+            let mut sections = 0;
+            if sh.net {
+                h += CARD_NUMS + CARD_GRAPH;
+                if s.show_totals {
+                    h += CARD_TOTALS;
+                }
+                sections += 1;
+            }
+            let tiles = tile_items(&sh).len();
+            if tiles > 0 {
+                let rows = tiles.div_ceil(2) as f32;
+                if sections > 0 {
+                    h += 12.0;
+                }
+                h += rows * TILE_H + (rows - 1.0) * TILE_GAP;
+                sections += 1;
+            }
+            if sh.servers {
+                let rows = s.monitors.len().div_ceil(2) as f32;
+                if sections > 0 {
+                    h += 12.0;
+                }
+                h += rows * CHIP_H;
+            }
+            vec2(CARD_W, h)
+        }
+    };
+    (v * k).round()
+}
+
+/// Where the Task Manager button sits (also used for hit-testing).
+pub fn taskmgr_rect(rect: Rect, s: &Settings) -> Option<Rect> {
+    let k = s.scale;
+    let size = vec2(20.0, 20.0) * k;
+    match (s.taskmgr_button, s.style) {
+        (TaskMgrButton::Off, _) => None,
+        (_, Style::Card) => Some(Rect::from_center_size(
+            pos2(rect.right() - CARD_PAD * k - 8.0 * k, rect.top() + CARD_PAD * k + 6.0 * k),
+            vec2(18.0, 18.0) * k,
+        )),
+        (TaskMgrButton::Hover, Style::Compact) => Some(Rect::from_center_size(
+            pos2(rect.right() - 13.0 * k, rect.top() + 13.0 * k),
+            size,
+        )),
+        _ => Some(Rect::from_center_size(pos2(rect.right() - 14.0 * k, rect.center().y), size)),
+    }
+}
+
+// ------------------------------------------------------------------ primitives
+
+fn arrow(p: &Painter, center: Pos2, size: f32, up: bool, color: Color32) {
+    let h = size * 0.5;
+    let pts = if up {
+        vec![
+            pos2(center.x, center.y - h),
+            pos2(center.x + h, center.y + h * 0.7),
+            pos2(center.x - h, center.y + h * 0.7),
+        ]
+    } else {
+        vec![
+            pos2(center.x - h, center.y - h * 0.7),
+            pos2(center.x + h, center.y - h * 0.7),
+            pos2(center.x, center.y + h),
+        ]
+    };
+    p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+}
+
+/// Draw text runs side by side: (text, font, color). Returns width.
+fn runs(p: &Painter, pos: Pos2, align: Align2, parts: &[(String, FontId, Color32)]) -> f32 {
+    let galleys: Vec<_> = parts
+        .iter()
+        .map(|(t, f, c)| p.layout_no_wrap(t.clone(), f.clone(), *c))
+        .collect();
+    let w: f32 = galleys.iter().map(|g| g.size().x).sum();
+    let h = galleys.iter().map(|g| g.size().y).fold(0.0, f32::max);
+    let rect = align.anchor_size(pos, vec2(w, h));
+    let mut x = rect.min.x;
+    for g in galleys {
+        let y = rect.min.y + (h - g.size().y) * 0.78;
+        let gw = g.size().x;
+        p.galley(pos2(x, y), g, Color32::WHITE);
+        x += gw;
+    }
+    w
+}
+
+fn rate_text(p: &Painter, pos: Pos2, align: Align2, rate: f64, units: Units, size: f32, pal: &Palette) -> f32 {
+    let (num, unit) = fmt_rate(rate, units);
+    runs(
+        p,
+        pos,
+        align,
+        &[
+            (num, semibold(size), pal.text),
+            (format!(" {unit}"), regular(size * 0.72), pal.dim),
+        ],
+    )
+}
+
+fn background(p: &Painter, rect: Rect, s: &Settings, pal: &Palette) {
+    let r = CornerRadius::same((s.corner * s.scale).round().clamp(0.0, 40.0) as u8);
+    p.rect_filled(rect, r, with_alpha(pal.bg, s.opacity));
+    let border_a = if pal.glow { 0.55 } else { 0.10 };
+    p.rect_stroke(
+        rect.shrink(0.5),
+        r,
+        Stroke::new(1.0, with_alpha(pal.border, border_a * (0.4 + s.opacity * 0.6))),
+        StrokeKind::Inside,
+    );
+}
+
+fn series(p: &Painter, rect: Rect, values: &[f32], max: f32, color: Color32, glow: bool) {
+    if values.len() < 2 {
+        return;
+    }
+    let n = values.len();
+    let step = rect.width() / (n - 1) as f32;
+    let pts: Vec<Pos2> = values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let t = (v / max).clamp(0.0, 1.0);
+            pos2(rect.left() + i as f32 * step, rect.bottom() - t * rect.height())
+        })
+        .collect();
+    let mut mesh = Mesh::default();
+    let top_c = with_alpha(color, 0.38);
+    let bot_c = with_alpha(color, 0.0);
+    for (i, pt) in pts.iter().enumerate() {
+        mesh.colored_vertex(*pt, top_c);
+        mesh.colored_vertex(pos2(pt.x, rect.bottom()), bot_c);
+        if i > 0 {
+            let b = (i as u32) * 2;
+            mesh.add_triangle(b - 2, b - 1, b);
+            mesh.add_triangle(b - 1, b + 1, b);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+    if glow {
+        p.add(Shape::line(pts.clone(), Stroke::new(5.0, with_alpha(color, 0.12))));
+        p.add(Shape::line(pts.clone(), Stroke::new(3.0, with_alpha(color, 0.25))));
+    }
+    p.add(Shape::line(pts, Stroke::new(1.5, color)));
+}
+
+fn graph(p: &Painter, rect: Rect, net: &NetMonitor, pal: &Palette) {
+    let downs: Vec<f32> = net.history.iter().map(|h| h.0).collect();
+    let ups: Vec<f32> = net.history.iter().map(|h| h.1).collect();
+    let max = downs.iter().chain(ups.iter()).cloned().fold(64.0 * 1024.0, f32::max) * 1.15;
+    for i in 1..4 {
+        let y = rect.top() + rect.height() * i as f32 / 4.0;
+        p.line_segment(
+            [pos2(rect.left(), y), pos2(rect.right(), y)],
+            Stroke::new(1.0, with_alpha(pal.dim, 0.10)),
+        );
+    }
+    series(p, rect, &ups, max, pal.up, pal.glow);
+    series(p, rect, &downs, max, pal.down, pal.glow);
+}
+
+/// Ping sparkline: bars, red marks for timeouts.
+fn ping_bars(p: &Painter, rect: Rect, ping: &PingState) {
+    let n = 30usize;
+    let vals: Vec<Option<f32>> = ping.history.iter().rev().take(n).rev().cloned().collect();
+    if vals.is_empty() {
+        return;
+    }
+    let max = vals.iter().filter_map(|v| *v).fold(40.0, f32::max) * 1.1;
+    let bw = rect.width() / n as f32;
+    let offset = n - vals.len();
+    for (i, v) in vals.iter().enumerate() {
+        let x = rect.left() + (i + offset) as f32 * bw;
+        let (h, c) = match v {
+            Some(ms) => ((ms / max).clamp(0.08, 1.0) * rect.height(), ping_color(Some(*ms))),
+            None => (rect.height(), with_alpha(BAD, 0.6)),
+        };
+        p.rect_filled(
+            Rect::from_min_max(pos2(x + bw * 0.15, rect.bottom() - h), pos2(x + bw * 0.85, rect.bottom())),
+            CornerRadius::same(1),
+            with_alpha(c, 0.85),
+        );
+    }
+}
+
+fn bar(p: &Painter, rect: Rect, frac: f32, color: Color32, pal: &Palette) {
+    let r = CornerRadius::same((rect.height() / 2.0) as u8);
+    p.rect_filled(rect, r, with_alpha(pal.dim, 0.18));
+    let mut f = rect;
+    f.set_width((rect.width() * frac.clamp(0.0, 1.0)).max(rect.height()));
+    p.rect_filled(f, r, color);
+}
+
+fn sep(p: &Painter, x: f32, rect: Rect, pal: &Palette, inset: f32) {
+    p.line_segment(
+        [pos2(x, rect.top() + inset), pos2(x, rect.bottom() - inset)],
+        Stroke::new(1.0, with_alpha(pal.dim, 0.30)),
+    );
+}
+
+/// Little "task manager" glyph: three bars in a rounded badge.
+pub fn draw_taskmgr_button(p: &Painter, r: Rect, s: &Settings, hovered: bool) {
+    let pal = s.theme.palette();
+    let rad = CornerRadius::same((r.height() * 0.3) as u8);
+    p.rect_filled(r, rad, with_alpha(pal.bg, if hovered { 1.0 } else { 0.85 }));
+    p.rect_stroke(
+        r,
+        rad,
+        Stroke::new(1.0, with_alpha(if hovered { pal.down } else { pal.dim }, if hovered { 0.9 } else { 0.45 })),
+        StrokeKind::Inside,
+    );
+    let inner = r.shrink(r.width() * 0.26);
+    let col = if hovered { pal.down } else { pal.text };
+    let bw = inner.width() / 5.0;
+    for (i, h) in [0.45f32, 0.8, 0.6].iter().enumerate() {
+        let x = inner.left() + bw * (i as f32 * 2.0);
+        p.rect_filled(
+            Rect::from_min_max(pos2(x, inner.bottom() - inner.height() * h), pos2(x + bw, inner.bottom())),
+            CornerRadius::same(1),
+            col,
+        );
+    }
+}
+
+// ------------------------------------------------------------------ item values
+
+struct Val {
+    label: &'static str,
+    pct: Option<f32>,
+    temp: Option<f32>,
+    detail: String,
+    color: Color32,
+}
+
+fn item_val(item: Item, sys: &SysSnap, pal: &Palette) -> Val {
+    match item {
+        Item::Cpu => Val {
+            label: "CPU",
+            pct: Some(sys.cpu_usage),
+            temp: sys.cpu_temp,
+            detail: String::new(),
+            color: pal.down,
+        },
+        Item::Gpu => {
+            let g = sys.gpu.clone().unwrap_or_default();
+            Val {
+                label: "GPU",
+                pct: Some(g.usage),
+                temp: g.temp,
+                detail: g.power_w.map(|w| format!("{w:.0} W")).unwrap_or_default(),
+                color: pal.up,
+            }
+        }
+        Item::Ram => {
+            let pct = if sys.ram_total > 0 {
+                sys.ram_used as f32 / sys.ram_total as f32 * 100.0
+            } else {
+                0.0
+            };
+            Val {
+                label: "RAM",
+                pct: Some(pct),
+                temp: None,
+                detail: format!("{:.1} / {:.0} GB", gb(sys.ram_used), gb(sys.ram_total)),
+                color: pal.down,
+            }
+        }
+        Item::Vram => {
+            let g = sys.gpu.clone().unwrap_or_default();
+            let pct = if g.vram_total > 0 {
+                g.vram_used as f32 / g.vram_total as f32 * 100.0
+            } else {
+                0.0
+            };
+            Val {
+                label: "VRAM",
+                pct: Some(pct),
+                temp: None,
+                detail: format!("{:.1} / {:.0} GB", gb(g.vram_used), gb(g.vram_total)),
+                color: pal.up,
+            }
+        }
+        _ => Val { label: "", pct: None, temp: None, detail: String::new(), color: pal.dim },
+    }
+}
+
+fn pct_str(v: Option<f32>, ready: bool) -> String {
+    match v {
+        Some(p) if ready => format!("{:.0}", p),
+        _ => "–".into(),
+    }
+}
+
+struct SrvSummary {
+    up: usize,
+    down: usize,
+    total: usize,
+}
+
+fn servers(mons: &[MonState], configured: usize) -> SrvSummary {
+    SrvSummary {
+        up: mons.iter().filter(|m| m.up == Some(true)).count(),
+        down: mons.iter().filter(|m| m.up == Some(false)).count(),
+        total: configured.max(mons.len()),
+    }
+}
+
+/// Inline segment for Minimal / Strip.
+#[allow(clippy::too_many_arguments)]
+fn inline_item(p: &Painter, x: f32, cy: f32, item: Item, d: &Data, s: &Settings, sh: &Show, pal: &Palette, size: f32) {
+    let k = s.scale;
+    match item {
+        Item::Down | Item::Up => {
+            let up = item == Item::Up;
+            arrow(p, pos2(x + 4.0 * k, cy), 9.0 * k, up, if up { pal.up } else { pal.down });
+            rate_text(p, pos2(x + 13.0 * k, cy), Align2::LEFT_CENTER, if up { d.net.up } else { d.net.down }, s.units, size, pal);
+        }
+        Item::Ping => {
+            let ms = d.ping.last;
+            let mut parts = vec![
+                ("PING ".to_string(), semibold(size * 0.72), pal.dim),
+                (ping_str(ms, d.ping.resolved), semibold(size), ping_color(ms)),
+            ];
+            if ms.is_some() {
+                parts.push((" ms".into(), regular(size * 0.72), pal.dim));
+            }
+            runs(p, pos2(x, cy), Align2::LEFT_CENTER, &parts);
+        }
+        Item::Servers => {
+            let sm = servers(d.mons, s.monitors.len());
+            let c = if sm.down > 0 { BAD } else if sm.up == sm.total { GOOD } else { pal.dim };
+            p.circle_filled(pos2(x + 4.0 * k, cy), 4.0 * k, c);
+            let parts = if sm.down > 0 {
+                vec![(format!("{} DOWN", sm.down), semibold(size * 0.86), BAD)]
+            } else {
+                vec![
+                    ("SRV ".to_string(), semibold(size * 0.72), pal.dim),
+                    (format!("{}/{}", sm.up, sm.total), semibold(size), pal.text),
+                ]
+            };
+            runs(p, pos2(x + 13.0 * k, cy), Align2::LEFT_CENTER, &parts);
+        }
+        _ => {
+            let v = item_val(item, d.sys, pal);
+            let mut parts = vec![
+                (format!("{} ", v.label), semibold(size * 0.72), with_alpha(v.color, 0.95)),
+                (pct_str(v.pct, d.sys.ready), semibold(size), pal.text),
+                ("%".to_string(), regular(size * 0.72), pal.dim),
+            ];
+            if sh.temps && matches!(item, Item::Cpu | Item::Gpu) {
+                let (t, c) = match v.temp {
+                    Some(t) => (format!("  {:.0}°", t), heat_color(t, pal)),
+                    None => ("  –°".to_string(), pal.dim),
+                };
+                parts.push((t, semibold(size * 0.86), c));
+            }
+            runs(p, pos2(x, cy), Align2::LEFT_CENTER, &parts);
+        }
+    }
+}
+
+fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette, k: f32) {
+    p.rect_filled(rect, CornerRadius::same((8.0 * k) as u8), with_alpha(pal.dim, 0.08));
+    let inner = rect.shrink2(vec2(10.0 * k, 8.0 * k));
+    let mid = inner.top() + 22.0 * k;
+
+    if item == Item::Ping {
+        let ms = d.ping.last;
+        p.text(inner.left_top(), Align2::LEFT_TOP, "PING", semibold(9.5 * k), pal.dim);
+        p.text(inner.right_top(), Align2::RIGHT_TOP, truncate(&d.ping.target, 18), regular(9.5 * k), pal.dim);
+        let mut parts = vec![(ping_str(ms, d.ping.resolved), semibold(18.0 * k), ping_color(ms))];
+        if ms.is_some() {
+            parts.push((" ms".into(), regular(12.0 * k), pal.dim));
+        }
+        runs(p, pos2(inner.left(), mid), Align2::LEFT_CENTER, &parts);
+        if d.ping.loss_pct > 0.0 {
+            p.text(pos2(inner.right(), mid + 2.0 * k), Align2::RIGHT_CENTER, format!("loss {:.0}%", d.ping.loss_pct), regular(9.5 * k), WARN);
+        } else if let Some(a) = d.ping.avg {
+            p.text(pos2(inner.right(), mid + 2.0 * k), Align2::RIGHT_CENTER, format!("avg {a:.0} ms"), regular(9.5 * k), pal.dim);
+        }
+        let b = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 7.0 * k), pos2(inner.right(), inner.bottom()));
+        ping_bars(p, b, d.ping);
+        return;
+    }
+
+    let v = item_val(item, d.sys, pal);
+    p.text(inner.left_top(), Align2::LEFT_TOP, v.label, semibold(9.5 * k), with_alpha(v.color, 0.95));
+    if sh.temps {
+        if let Some(t) = v.temp {
+            p.text(inner.right_top(), Align2::RIGHT_TOP, format!("{:.0}°C", t), semibold(11.0 * k), heat_color(t, pal));
+        } else if matches!(item, Item::Cpu | Item::Gpu) {
+            p.text(inner.right_top(), Align2::RIGHT_TOP, "–°C", semibold(11.0 * k), pal.dim);
+        }
+    }
+    if !(sh.temps && v.temp.is_some()) && !v.detail.is_empty() && item == Item::Gpu {
+        p.text(inner.right_top(), Align2::RIGHT_TOP, &v.detail, regular(9.5 * k), pal.dim);
+    }
+    runs(
+        p,
+        pos2(inner.left(), mid),
+        Align2::LEFT_CENTER,
+        &[
+            (pct_str(v.pct, d.sys.ready), semibold(18.0 * k), pal.text),
+            ("%".into(), regular(12.0 * k), pal.dim),
+        ],
+    );
+    if matches!(item, Item::Ram | Item::Vram) || (item == Item::Gpu && sh.temps && v.temp.is_some()) {
+        p.text(pos2(inner.right(), mid + 2.0 * k), Align2::RIGHT_CENTER, &v.detail, regular(9.5 * k), pal.dim);
+    }
+    let b = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 4.0 * k), pos2(inner.right(), inner.bottom()));
+    bar(p, b, v.pct.unwrap_or(0.0) / 100.0, v.color, pal);
+}
+
+fn server_chip(p: &Painter, rect: Rect, name: &str, m: Option<&MonState>, pal: &Palette, k: f32) {
+    let up = m.and_then(|m| m.up);
+    let c = match up {
+        Some(true) => GOOD,
+        Some(false) => BAD,
+        None => pal.dim,
+    };
+    let cy = rect.center().y;
+    p.circle_filled(pos2(rect.left() + 5.0 * k, cy), 3.5 * k, c);
+    p.text(pos2(rect.left() + 14.0 * k, cy), Align2::LEFT_CENTER, truncate(name, 14), regular(11.0 * k), pal.text);
+    let right = match (up, m.and_then(|m| m.ms)) {
+        (Some(false), _) => ("DOWN".to_string(), BAD),
+        (_, Some(ms)) => (format!("{ms:.0} ms"), pal.dim),
+        _ => ("…".to_string(), pal.dim),
+    };
+    p.text(pos2(rect.right() - 4.0 * k, cy), Align2::RIGHT_CENTER, right.0, semibold(10.0 * k), right.1);
+}
+
+// ------------------------------------------------------------------ main draw
+
+pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
+    let pal = s.theme.palette();
+    let k = s.scale;
+    let sh = show(s, d);
+    background(p, rect, s, &pal);
+
+    match s.style {
+        Style::Minimal | Style::Strip => {
+            let strip = s.style == Style::Strip;
+            let cy = rect.center().y;
+            let size = if strip { 12.5 } else { 14.0 } * k;
+            let mut x = rect.left() + if strip { 10.0 } else { 12.0 } * k;
+            let items = line_items(&sh);
+            for (i, it) in items.iter().enumerate() {
+                if i > 0 {
+                    sep(p, x - GAP * k / 2.0, rect, &pal, if strip { 4.0 * k } else { 7.0 * k });
+                }
+                inline_item(p, x, cy, *it, d, s, &sh, &pal, size);
+                x += (inline_width(*it, &sh) + GAP) * k;
+                if strip && *it == Item::Up {
+                    let g = Rect::from_min_max(
+                        pos2(x - GAP * k * 0.5, rect.top() + 5.0 * k),
+                        pos2(x - GAP * k * 0.5 + W_GRAPH * k, rect.bottom() - 5.0 * k),
+                    );
+                    graph(p, g, d.net, &pal);
+                    x += (W_GRAPH + GAP) * k;
+                }
+            }
+            if strip && sh.net && s.show_totals {
+                p.text(
+                    pos2(rect.right() - (10.0 + gutter(s)) * k, cy),
+                    Align2::RIGHT_CENTER,
+                    format!("Σύνολο ↓ {}  ↑ {}", fmt_total(d.net.session_down), fmt_total(d.net.session_up)),
+                    regular(10.0 * k),
+                    pal.dim,
+                );
+            }
+        }
+        Style::Compact => {
+            let pad = 11.0 * k;
+            let right = rect.right() - pad - gutter(s) * k;
+            for (i, it) in line_items(&sh).iter().enumerate() {
+                let cy = rect.top() + 6.0 * k + ROW_H * k * (i as f32 + 0.5);
+                match it {
+                    Item::Down | Item::Up => {
+                        let up = *it == Item::Up;
+                        arrow(p, pos2(rect.left() + pad + 3.0 * k, cy), 9.0 * k, up, if up { pal.up } else { pal.down });
+                        rate_text(p, pos2(right, cy), Align2::RIGHT_CENTER, if up { d.net.up } else { d.net.down }, s.units, 14.0 * k, &pal);
+                    }
+                    Item::Ping => {
+                        let ms = d.ping.last;
+                        p.text(pos2(rect.left() + pad, cy), Align2::LEFT_CENTER, "PING", semibold(10.0 * k), pal.dim);
+                        let mut parts = vec![(ping_str(ms, d.ping.resolved), semibold(14.0 * k), ping_color(ms))];
+                        if ms.is_some() {
+                            parts.push((" ms".into(), regular(10.0 * k), pal.dim));
+                        }
+                        runs(p, pos2(right, cy), Align2::RIGHT_CENTER, &parts);
+                    }
+                    Item::Servers => {
+                        let sm = servers(d.mons, s.monitors.len());
+                        p.text(pos2(rect.left() + pad, cy), Align2::LEFT_CENTER, "SRV", semibold(10.0 * k), pal.dim);
+                        let (txt, c) = if sm.down > 0 {
+                            (format!("{} DOWN", sm.down), BAD)
+                        } else {
+                            (format!("{}/{}", sm.up, sm.total), if sm.up == sm.total { GOOD } else { pal.text })
+                        };
+                        runs(p, pos2(right, cy), Align2::RIGHT_CENTER, &[(txt, semibold(14.0 * k), c)]);
+                    }
+                    _ => {
+                        let v = item_val(*it, d.sys, &pal);
+                        p.text(pos2(rect.left() + pad, cy), Align2::LEFT_CENTER, v.label, semibold(10.0 * k), v.color);
+                        let mut parts = vec![
+                            (pct_str(v.pct, d.sys.ready), semibold(14.0 * k), pal.text),
+                            ("%".to_string(), regular(10.0 * k), pal.dim),
+                        ];
+                        if sh.temps && matches!(it, Item::Cpu | Item::Gpu) {
+                            let (t, c) = match v.temp {
+                                Some(t) => (format!("  {:.0}°", t), heat_color(t, &pal)),
+                                None => ("  –°".into(), pal.dim),
+                            };
+                            parts.push((t, semibold(12.0 * k), c));
+                        }
+                        runs(p, pos2(right, cy), Align2::RIGHT_CENTER, &parts);
+                    }
+                }
+            }
+        }
+        Style::Card => {
+            let inner = rect.shrink(CARD_PAD * k);
+            p.text(inner.left_top(), Align2::LEFT_TOP, "VITALPANE", semibold(9.5 * k), with_alpha(pal.dim, 0.9));
+            let label_right = if s.taskmgr_button == TaskMgrButton::Always { inner.right() - 24.0 * k } else { inner.right() };
+            let label = if sh.net { d.net.active_label.clone() } else { d.sys.cpu_name.clone() };
+            p.text(pos2(label_right, inner.top()), Align2::RIGHT_TOP, truncate(&label, 28), regular(9.5 * k), with_alpha(pal.dim, 0.75));
+            let mut y = inner.top() + CARD_HEADER * k;
+            let mut sections = 0;
+
+            if sh.net {
+                let cy = y + CARD_NUMS * k / 2.0;
+                let col_w = inner.width() / 2.0;
+                for (i, (rate, up, col)) in [(d.net.down, false, pal.down), (d.net.up, true, pal.up)].into_iter().enumerate() {
+                    let x = inner.left() + col_w * i as f32;
+                    arrow(p, pos2(x + 5.0 * k, cy), 10.0 * k, up, col);
+                    rate_text(p, pos2(x + 14.0 * k, cy), Align2::LEFT_CENTER, rate, s.units, 19.0 * k, &pal);
+                }
+                y += CARD_NUMS * k;
+                let g = Rect::from_min_max(pos2(inner.left(), y + 4.0 * k), pos2(inner.right(), y + CARD_GRAPH * k - 2.0 * k));
+                graph(p, g, d.net, &pal);
+                y += CARD_GRAPH * k;
+                if s.show_totals {
+                    let ty = y + CARD_TOTALS * k / 2.0;
+                    p.text(
+                        pos2(inner.left(), ty),
+                        Align2::LEFT_CENTER,
+                        format!("Σύνολο  ↓ {}   ↑ {}", fmt_total(d.net.session_down), fmt_total(d.net.session_up)),
+                        regular(10.0 * k),
+                        pal.dim,
+                    );
+                    let (pk, pu) = fmt_rate(d.net.peak_down, s.units);
+                    p.text(pos2(inner.right(), ty), Align2::RIGHT_CENTER, format!("Peak {pk} {pu}"), regular(10.0 * k), pal.dim);
+                    y += CARD_TOTALS * k;
+                }
+                sections += 1;
+            }
+
+            let tiles = tile_items(&sh);
+            if !tiles.is_empty() {
+                if sections > 0 {
+                    y += 12.0 * k;
+                }
+                let tw = (inner.width() - TILE_GAP * k) / 2.0;
+                for (i, it) in tiles.iter().enumerate() {
+                    let col = (i % 2) as f32;
+                    let row = (i / 2) as f32;
+                    let full = i == tiles.len() - 1 && tiles.len() % 2 == 1;
+                    let x = inner.left() + col * (tw + TILE_GAP * k);
+                    let ty = y + row * (TILE_H + TILE_GAP) * k;
+                    let w = if full { inner.width() } else { tw };
+                    tile(p, Rect::from_min_size(pos2(x, ty), vec2(w, TILE_H * k)), *it, d, &sh, &pal, k);
+                }
+                let rows = tiles.len().div_ceil(2) as f32;
+                y += (rows * TILE_H + (rows - 1.0) * TILE_GAP) * k;
+                sections += 1;
+            }
+
+            if sh.servers {
+                if sections > 0 {
+                    y += 12.0 * k;
+                }
+                let cw = (inner.width() - TILE_GAP * k) / 2.0;
+                for (i, cfg) in s.monitors.iter().enumerate() {
+                    let state = d.mons.iter().find(|m| m.target.trim() == cfg.target.trim());
+                    let col = (i % 2) as f32;
+                    let row = (i / 2) as f32;
+                    let r = Rect::from_min_size(
+                        pos2(inner.left() + col * (cw + TILE_GAP * k), y + row * CHIP_H * k),
+                        vec2(cw, CHIP_H * k),
+                    );
+                    server_chip(p, r, &cfg.name, state, &pal, k);
+                }
+            }
+        }
+    }
+}

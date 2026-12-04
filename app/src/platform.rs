@@ -1,0 +1,267 @@
+//! Windows-specific helpers. On other platforms these are no-ops so the
+//! code still compiles (handy for development).
+
+/// Work area of the primary monitor (screen minus taskbar), in physical pixels:
+/// [left, top, right, bottom]
+#[cfg(windows)]
+pub fn work_area_px() -> Option<[i32; 4]> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
+    unsafe {
+        let mut r: RECT = std::mem::zeroed();
+        let ok = SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut RECT as *mut _, 0);
+        if ok != 0 {
+            Some([r.left, r.top, r.right, r.bottom])
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn work_area_px() -> Option<[i32; 4]> {
+    None
+}
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const VALUE: &str = "VitalPane";
+
+#[cfg(windows)]
+pub fn set_autostart(enable: bool) -> Result<(), String> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+    use winreg::RegKey;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let key = hkcu
+        .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)
+        .map_err(|e| e.to_string())?;
+    if enable {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        key.set_value(VALUE, &format!("\"{}\"", exe.display()))
+            .map_err(|e| e.to_string())
+    } else {
+        match key.delete_value(VALUE) {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_autostart(_enable: bool) -> Result<(), String> {
+    Ok(())
+}
+
+/// If NetPulse started with Windows, make VitalPane start instead: write the
+/// new entry first, then remove the old one.
+#[cfg(windows)]
+pub fn migrate_autostart() -> Result<(), String> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE};
+    use winreg::RegKey;
+    const OLD: &str = "NetPulse";
+    let key = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_QUERY_VALUE)
+        .map_err(|e| e.to_string())?;
+    if key.get_raw_value(OLD).is_err() {
+        return Ok(());
+    }
+    set_autostart(true)?;
+    key.delete_value(OLD).map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn migrate_autostart() -> Result<(), String> {
+    Ok(())
+}
+
+/// Load Segoe UI from the Windows fonts folder if present.
+pub fn system_font(file: &str) -> Option<Vec<u8>> {
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    std::fs::read(std::path::Path::new(&dir).join("Fonts").join(file)).ok()
+}
+
+pub fn icon_rgba(size: u32) -> Vec<u8> {
+    match size {
+        64 => include_bytes!("../assets/icon64.rgba").to_vec(),
+        _ => include_bytes!("../assets/icon32.rgba").to_vec(),
+    }
+}
+
+/// Hide every top-level window of this process from the taskbar, from
+/// third-party docks and from Alt+Tab. Docks use different rules, so we apply
+/// all the usual "not an app window" markers:
+/// * WS_EX_TOOLWINDOW, and no WS_EX_APPWINDOW
+/// * owned by a hidden helper window (owned windows are skipped by docks)
+/// * the borderless widget gets an empty title
+/// (winit's skip_taskbar only removes the Windows taskbar button.)
+#[cfg(windows)]
+pub fn hide_from_docks() {
+    use std::sync::OnceLock;
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    static OWNER: OnceLock<usize> = OnceLock::new();
+    let owner = *OWNER.get_or_init(|| unsafe {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let title: Vec<u16> = "\0".encode_utf16().collect();
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        ) as usize
+    });
+
+    unsafe extern "system" fn cb(hwnd: HWND, owner: LPARAM) -> BOOL {
+        unsafe {
+            let owner = owner as HWND;
+            if hwnd == owner {
+                return 1;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != GetCurrentProcessId() || IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            // Only touch our own egui/winit windows (class "Window Class").
+            // Leave the tray's popup menu (#32768), tooltips etc. alone: hiding the
+            // menu even for a moment closes it.
+            let mut class = [0u16; 64];
+            let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+            if n <= 0 || String::from_utf16_lossy(&class[..n as usize]) != "Window Class" {
+                return 1;
+            }
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let want_ex = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+            let needs_owner = !owner.is_null() && GetWindow(hwnd, GW_OWNER).is_null();
+            let borderless = style & WS_CAPTION as isize == 0;
+            let has_title = GetWindowTextLengthW(hwnd) > 0;
+
+            if want_ex != ex || needs_owner || (borderless && has_title) {
+                let was_fg = GetForegroundWindow() == hwnd;
+                // Docks and the shell re-read these only when a window is shown again.
+                // Only the borderless widget gets the hide/show cycle; doing it to the
+                // settings window can make it close or lose focus.
+                if borderless {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want_ex);
+                if needs_owner {
+                    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner as isize);
+                }
+                if borderless && has_title {
+                    let empty: [u16; 1] = [0];
+                    SetWindowTextW(hwnd, empty.as_ptr());
+                }
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                );
+                if borderless {
+                    ShowWindow(hwnd, if was_fg { SW_SHOW } else { SW_SHOWNOACTIVATE });
+                }
+            }
+        }
+        1
+    }
+    unsafe {
+        EnumWindows(Some(cb), owner as LPARAM);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn hide_from_docks() {}
+
+#[cfg(windows)]
+fn shell_open(file: &str, params: Option<&str>) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let op = w("open");
+    let f = w(file);
+    let p = params.map(w);
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            f.as_ptr(),
+            p.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn shell_open(_file: &str, _params: Option<&str>) {}
+
+/// Task Manager auto-elevates, so it has to go through ShellExecute.
+pub fn open_task_manager() {
+    shell_open("taskmgr.exe", None);
+}
+
+pub fn open_url(url: &str) {
+    if url.starts_with("https://") || url.starts_with("http://") {
+        shell_open(url, None);
+    }
+}
+
+/// True for another copy of the app: VitalPane*.exe, or NetPulse*.exe (the old
+/// name, also older versions saved under other file names). Never the sensor
+/// service (VitalPaneSensor.exe).
+pub fn is_other_instance(exe_name: &str) -> bool {
+    let n = exe_name.to_lowercase();
+    n.ends_with(".exe") && (n.starts_with("netpulse") || (n.starts_with("vitalpane") && !n.contains("sensor")))
+}
+
+/// Only one VitalPane may run: end any other copy (see `is_other_instance`).
+/// Two copies would fight over the hotkeys and show two tray icons.
+pub fn close_other_instances() {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    let me = std::process::id();
+    let Ok(mut sys) = System::new() else { return };
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    let mut killed = false;
+    for (pid, p) in sys.processes() {
+        if pid.as_u32() == me {
+            continue;
+        }
+        if is_other_instance(&p.name().to_string_lossy()) {
+            killed |= p.kill();
+        }
+    }
+    if killed {
+        // let the old tray icon and hotkeys go away before we register ours
+        std::thread::sleep(std::time::Duration::from_millis(600));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn other_instances() {
+        for n in ["VitalPane.exe", "vitalpane-v1.0.exe", "NetPulse.exe", "NetPulse-v1.5.exe"] {
+            assert!(is_other_instance(n), "{n}");
+        }
+        for n in ["VitalPaneSensor.exe", "vitalpane-sensor.exe", "notepad.exe"] {
+            assert!(!is_other_instance(n), "{n}");
+        }
+    }
+}

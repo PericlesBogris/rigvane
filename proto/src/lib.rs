@@ -1,0 +1,143 @@
+//! Message and temperature math shared by VitalPane and VitalPane Sensor.
+
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+/// Named pipe the sensor service writes readings to.
+pub const PIPE_NAME: &str = r"\\.\pipe\VitalPaneSensor";
+/// Longest line a reader accepts.
+pub const MAX_LINE: usize = 4096;
+/// A reading this old (or older) is no longer shown.
+pub const STALE_AFTER: Duration = Duration::from_secs(10);
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Ok,
+    NoPawnio,
+    Unsupported,
+    Error,
+}
+
+/// One line sent by the sensor service, about every 2 seconds.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Reading {
+    /// Version of the sensor service.
+    pub version: String,
+    pub status: Status,
+    pub cpu_c: Option<f32>,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// One JSON line, ending in '\n'.
+pub fn encode(r: &Reading) -> String {
+    let mut s = serde_json::to_string(r).unwrap_or_default();
+    s.push('\n');
+    s
+}
+
+/// Parse one line; `None` if it is too long or not a reading.
+pub fn decode(line: &str) -> Option<Reading> {
+    if line.len() > MAX_LINE {
+        return None;
+    }
+    serde_json::from_str(line.trim()).ok()
+}
+
+/// AMD family 17h–1Ah THM_TCON_CUR_TMP register value to Tctl in °C.
+/// Bits 31:21 are the temperature in 0.125 °C steps; when the range-select bit
+/// (19) is set, or both TJ-select bits (17:16) are set, the scale starts at −49 °C.
+pub fn tctl_from_raw(raw: u32) -> f32 {
+    let t = (raw >> 21) as f32 * 0.125;
+    if raw & 0x8_0000 != 0 || raw & 0x3_0000 == 0x3_0000 {
+        t - 49.0
+    } else {
+        t
+    }
+}
+
+/// Tdie = Tctl + offset. Only some early Ryzen and Threadripper models report
+/// Tctl above the real die temperature.
+pub fn tdie_offset(cpu_name: &str) -> f32 {
+    if ["1600X", "1700X", "1800X"].iter().any(|m| cpu_name.contains(m)) {
+        return -20.0;
+    }
+    if cpu_name.contains("Threadripper") {
+        let model = cpu_name.split_whitespace().find(|w| {
+            let d: String = w.chars().take(4).collect();
+            d.len() == 4 && d.chars().all(|c| c.is_ascii_digit())
+        });
+        if model.is_some_and(|m| m.starts_with("19") || m.starts_with("29")) {
+            return -27.0;
+        }
+    }
+    if cpu_name.contains("2700X") {
+        return -10.0;
+    }
+    0.0
+}
+
+/// A temperature worth showing.
+pub fn plausible(t: f32) -> bool {
+    t > 0.0 && t < 130.0
+}
+
+#[cfg(windows)]
+mod known_folder;
+#[cfg(windows)]
+pub use known_folder::program_files_dir;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tctl_plain() {
+        assert_eq!(tctl_from_raw(400 << 21), 50.0);
+    }
+    #[test]
+    fn tctl_range_sel() {
+        assert_eq!(tctl_from_raw((400 << 21) | 0x80000), 1.0);
+    }
+    #[test]
+    fn tctl_tj_sel() {
+        assert_eq!(tctl_from_raw((600 << 21) | 0x30000), 26.0);
+    }
+    #[test]
+    fn tctl_tj_partial() {
+        assert_eq!(tctl_from_raw((600 << 21) | 0x10000), 75.0);
+    }
+    #[test]
+    fn offsets() {
+        assert_eq!(tdie_offset("AMD Ryzen 7 1800X Eight-Core Processor"), -20.0);
+        assert_eq!(tdie_offset("AMD Ryzen 5 1600X Six-Core Processor"), -20.0);
+        assert_eq!(tdie_offset("AMD Ryzen Threadripper 2950X 16-Core Processor"), -27.0);
+        assert_eq!(tdie_offset("AMD Ryzen Threadripper 1920X 12-Core Processor"), -27.0);
+        assert_eq!(tdie_offset("AMD Ryzen 7 2700X Eight-Core Processor"), -10.0);
+        assert_eq!(tdie_offset("AMD Ryzen 9 9950X3D 16-Core Processor"), 0.0);
+        assert_eq!(tdie_offset("AMD Ryzen Threadripper 3970X 32-Core Processor"), 0.0);
+    }
+    #[test]
+    fn plausible_bounds() {
+        assert!(!plausible(0.0));
+        assert!(plausible(45.0));
+        assert!(!plausible(130.0));
+    }
+    #[test]
+    fn roundtrip() {
+        let r = Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(48.5), detail: String::new() };
+        let line = encode(&r);
+        assert!(line.ends_with('\n') && !line.trim_end().contains('\n'));
+        assert_eq!(decode(line.trim_end()), Some(r));
+    }
+    #[test]
+    fn decode_rejects_garbage() {
+        assert_eq!(decode("not json"), None);
+        assert_eq!(decode(""), None);
+    }
+    #[test]
+    fn decode_rejects_oversized() {
+        assert_eq!(decode(&"x".repeat(MAX_LINE + 1)), None);
+    }
+}
