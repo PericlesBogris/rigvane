@@ -107,7 +107,10 @@ builds `VitalPane.exe` and attaches it, with its SHA-256, to the release.
 
 ## Contributing
 
-Bug reports and ideas are welcome in [Issues](https://github.com/PericlesBogris/vitalpane/issues).
+Bug reports are welcome in [Issues](https://github.com/PericlesBogris/vitalpane/issues),
+questions and ideas in [Discussions](https://github.com/PericlesBogris/vitalpane/discussions).
+Want to help with code or a translation? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[good first issues](https://github.com/PericlesBogris/vitalpane/labels/good%20first%20issue).
 If VitalPane is useful to you, a ⭐ helps other people find it.
 
 ## License

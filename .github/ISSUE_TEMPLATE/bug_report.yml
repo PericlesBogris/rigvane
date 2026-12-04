@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you expected, what happened instead, and how to make it happen again.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: VitalPane version
+      description: Settings → Updates
+      placeholder: "1.0.1"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"
+  - type: input
+    id: hardware
+    attributes:
+      label: CPU and GPU
+      description: Helpful for temperature or usage problems.
+      placeholder: "Ryzen 7 5800X, RTX 3070"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else
