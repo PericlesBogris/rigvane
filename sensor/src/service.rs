@@ -7,7 +7,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows_service::service::{
-    ServiceAccess, ServiceControl, ServiceControlAccept, ServiceErrorControl, ServiceExitCode, ServiceInfo,
+    ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceFailureActions, ServiceFailureResetPeriod, ServiceControlAccept, ServiceErrorControl, ServiceExitCode, ServiceInfo,
     ServiceStartType, ServiceState, ServiceStatus, ServiceType,
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
@@ -18,7 +18,7 @@ use crate::engine::Engine;
 
 pub const SERVICE_NAME: &str = "VitalPaneSensor";
 const DISPLAY_NAME: &str = "VitalPane Sensor";
-const DESCRIPTION: &str = "Διαβάζει τη θερμοκρασία CPU για το VitalPane.";
+const DESCRIPTION: &str = "Reads the CPU temperature for VitalPane.";
 const TYPE: ServiceType = ServiceType::OWN_PROCESS;
 const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
 
@@ -72,6 +72,16 @@ pub fn install() -> Result<(), String> {
         Err(e) => return Err(e.to_string()),
     };
     svc.set_description(DESCRIPTION).map_err(|e| e.to_string())?;
+    // Restart after a crash or an error exit: 5 s, 3 times, count reset after a day.
+    let restart = ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(5) };
+    svc.update_failure_actions(ServiceFailureActions {
+        reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(24 * 3600)),
+        reboot_msg: None,
+        command: None,
+        actions: Some(vec![restart.clone(), restart.clone(), restart]),
+    })
+    .map_err(|e| e.to_string())?;
+    svc.set_failure_actions_on_non_crash_failures(true).map_err(|e| e.to_string())?;
     if svc.query_status().map_err(|e| e.to_string())?.current_state != ServiceState::Running {
         svc.start::<&OsStr>(&[]).map_err(|e| e.to_string())?;
         wait_for(ServiceState::Running, &svc)?;

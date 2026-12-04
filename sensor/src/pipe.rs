@@ -12,7 +12,8 @@ use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescripto
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{FlushFileBuffers, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_OUTBOUND};
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, SetNamedPipeHandleState, PIPE_NOWAIT, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 
 const INSTANCES: u32 = 8;
@@ -50,6 +51,8 @@ fn create(sd: &Sd, first: bool) -> Option<HANDLE> {
     (h != INVALID_HANDLE_VALUE).then_some(h)
 }
 
+/// In non-blocking mode a client that stopped reading fills the buffer and the
+/// write comes up short: that client is dropped instead of holding the instance.
 fn write_all(h: HANDLE, bytes: &[u8]) -> bool {
     let mut n = 0u32;
     let ok = unsafe { WriteFile(h, bytes.as_ptr(), bytes.len() as u32, &mut n, std::ptr::null_mut()) };
@@ -64,6 +67,9 @@ fn serve(pipe: Pipe, sd: Arc<Sd>, latest: Latest, stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::Relaxed) {
         let ok = unsafe { ConnectNamedPipe(h, std::ptr::null_mut()) } != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
         if ok {
+            // Connected: writes must never block on this client.
+            let mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+            unsafe { SetNamedPipeHandleState(h, &mode, std::ptr::null(), std::ptr::null()) };
             while !stop.load(Ordering::Relaxed) {
                 let line = latest.lock().map(|l| l.clone()).unwrap_or_default();
                 if !line.is_empty() && !write_all(h, line.as_bytes()) {
@@ -75,15 +81,16 @@ fn serve(pipe: Pipe, sd: Arc<Sd>, latest: Latest, stop: Arc<AtomicBool>) {
         }
         unsafe { DisconnectNamedPipe(h) };
         unsafe { CloseHandle(h) };
-        match create(&sd, false) {
-            Some(n) => h = n,
-            None => {
-                std::thread::sleep(Duration::from_secs(5));
-                match create(&sd, false) {
-                    Some(n) => h = n,
-                    None => return,
-                }
+        // A fresh instance, in blocking mode for the next ConnectNamedPipe.
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return;
             }
+            if let Some(n) = create(&sd, false) {
+                h = n;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(5));
         }
     }
     unsafe { CloseHandle(h) };

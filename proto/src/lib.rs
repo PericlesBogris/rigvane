@@ -83,6 +83,7 @@ pub fn plausible(t: f32) -> bool {
     t > 0.0 && t < 130.0
 }
 
+pub mod cpu;
 #[cfg(windows)]
 mod known_folder;
 #[cfg(windows)]

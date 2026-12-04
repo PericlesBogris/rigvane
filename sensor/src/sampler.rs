@@ -17,19 +17,6 @@ pub trait BusLock {
     fn with_lock<T>(&self, timeout_ms: u32, f: impl FnOnce() -> T) -> Option<T>;
 }
 
-/// (family, model) from CPUID leaf 1 EAX.
-pub fn decode_family_model(eax: u32) -> (u32, u32) {
-    let base = (eax >> 8) & 0xF;
-    let family = if base == 0xF { base + ((eax >> 20) & 0xFF) } else { base };
-    let model = (((eax >> 16) & 0xF) << 4) | ((eax >> 4) & 0xF);
-    (family, model)
-}
-
-/// CPUs the AMDFamily17 module accepts.
-pub fn is_supported(vendor: &str, family: u32) -> bool {
-    vendor == "AuthenticAMD" && (0x17..=0x1A).contains(&family)
-}
-
 /// What to publish when the bus was busy: the previous reading while it is
 /// younger than `STALE_AFTER`, then an error, so a frozen value never shows.
 /// `last` = previous published reading and its age.
@@ -40,7 +27,7 @@ pub fn held_reading(last: Option<(Reading, std::time::Duration)>) -> Reading {
             version: env!("CARGO_PKG_VERSION").to_string(),
             status: Status::Error,
             cpu_c: None,
-            detail: "Το PCI bus είναι κατειλημμένο από άλλο πρόγραμμα.".into(),
+            detail: "The PCI bus is held by another program.".into(),
         },
     }
 }
@@ -73,7 +60,7 @@ pub fn sample(reader: Option<&mut dyn SmnReader>, lock: &impl BusLock, offset: f
             if plausible(t) {
                 mk(Status::Ok, Some(t), String::new())
             } else {
-                mk(Status::Error, None, format!("τιμή εκτός ορίων: {t:.1}"))
+                mk(Status::Error, None, format!("value out of range: {t:.1}"))
             }
         }
     })
@@ -140,22 +127,6 @@ mod tests {
         assert_eq!(r.cpu_c, None);
     }
 
-    #[test]
-    fn family_model_9950x3d() {
-        assert_eq!(decode_family_model(0x00B4_0F40), (0x1A, 0x44));
-    }
-    #[test]
-    fn family_model_zen2() {
-        assert_eq!(decode_family_model(0x0087_0F10), (0x17, 0x71));
-    }
-    #[test]
-    fn supported() {
-        assert!(is_supported("AuthenticAMD", 0x1A));
-        assert!(is_supported("AuthenticAMD", 0x17));
-        assert!(!is_supported("AuthenticAMD", 0x16));
-        assert!(!is_supported("AuthenticAMD", 0x1B));
-        assert!(!is_supported("GenuineIntel", 0x1A));
-    }
     #[test]
     fn sampler_reads_value() {
         let mut r = FakeReader(Ok(400 << 21));

@@ -3,6 +3,7 @@ use egui::{
     Rect, Shape, Stroke, StrokeKind, Vec2,
 };
 
+use crate::i18n::t;
 use crate::net::{fmt_rate, fmt_total, NetMonitor};
 use crate::probe::{MonState, PingState};
 use crate::settings::{Palette, Settings, Style, TaskMgrButton, Units};
@@ -701,7 +702,7 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
                 p.text(
                     pos2(rect.right() - (10.0 + gutter(s)) * k, cy),
                     Align2::RIGHT_CENTER,
-                    format!("Σύνολο ↓ {}  ↑ {}", fmt_total(d.net.session_down), fmt_total(d.net.session_up)),
+                    format!("{} ↓ {}  ↑ {}", t("Total", "Σύνολο"), fmt_total(d.net.session_down), fmt_total(d.net.session_up)),
                     regular(10.0 * k),
                     pal.dim,
                 );
@@ -782,7 +783,7 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
                     p.text(
                         pos2(inner.left(), ty),
                         Align2::LEFT_CENTER,
-                        format!("Σύνολο  ↓ {}   ↑ {}", fmt_total(d.net.session_down), fmt_total(d.net.session_up)),
+                        format!("{}  ↓ {}   ↑ {}", t("Total", "Σύνολο"), fmt_total(d.net.session_down), fmt_total(d.net.session_up)),
                         regular(10.0 * k),
                         pal.dim,
                     );

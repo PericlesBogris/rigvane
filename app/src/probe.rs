@@ -1,5 +1,6 @@
 //! Ping (ICMP) and server / site monitoring, each on its own background thread.
 
+use crate::i18n::t as tr;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
@@ -196,7 +197,7 @@ fn check(target: &str, agent: &ureq::Agent) -> (bool, Option<f32>, String) {
                 match code {
                     200..=399 => (true, Some(ms), format!("HTTP {code}")),
                     // The server answered, it just won't serve a bot: the site is up.
-                    401 | 403 | 405 | 406 | 429 => (true, Some(ms), format!("HTTP {code} · προστασία bot, ο server απαντά")),
+                    401 | 403 | 405 | 406 | 429 => (true, Some(ms), format!("HTTP {code} · {}", tr("bot protection, the server answers", "προστασία bot, ο server απαντά"))),
                     _ => (false, Some(ms), format!("HTTP {code}")),
                 }
             }
@@ -209,7 +210,7 @@ fn check(target: &str, agent: &ureq::Agent) -> (bool, Option<f32>, String) {
                     Ok(_) => (true, Some(start.elapsed().as_secs_f32() * 1000.0), "TCP ok".into()),
                     Err(e) => (false, None, short_err(&e.to_string())),
                 },
-                None => (false, None, "DNS: δεν βρέθηκε".into()),
+                None => (false, None, tr("DNS: not found", "DNS: δεν βρέθηκε").into()),
             }
         }
         Kind::Ping => match resolve_v4(t) {
@@ -227,7 +228,7 @@ fn check(target: &str, agent: &ureq::Agent) -> (bool, Option<f32>, String) {
                     None => (false, None, "ping timeout".into()),
                 }
             }
-            None => (false, None, "DNS: δεν βρέθηκε".into()),
+            None => (false, None, tr("DNS: not found", "DNS: δεν βρέθηκε").into()),
         },
     }
 }
@@ -288,7 +289,7 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
                                 kind: kind_of(&m.target),
                                 up: None,
                                 ms: None,
-                                detail: "αναμονή…".into(),
+                                detail: tr("waiting…", "αναμονή…").into(),
                                 fails: 0,
                             })
                         })

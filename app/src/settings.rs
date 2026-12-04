@@ -1,6 +1,8 @@
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{t, Lang};
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
     Minimal,
@@ -21,10 +23,10 @@ impl Style {
     }
     pub fn hint(self) -> &'static str {
         match self {
-            Style::Minimal => "Μία γραμμή, διακριτικό",
-            Style::Compact => "Δύο γραμμές, μικρό",
-            Style::Card => "Κάρτα με γράφημα και πλακίδια",
-            Style::Strip => "Λεπτή μπάρα για άκρη οθόνης",
+            Style::Minimal => t("One line, unobtrusive", "Μία γραμμή, διακριτικό"),
+            Style::Compact => t("Two lines, small", "Δύο γραμμές, μικρό"),
+            Style::Card => t("Card with graph and tiles", "Κάρτα με γράφημα και πλακίδια"),
+            Style::Strip => t("Thin bar for a screen edge", "Λεπτή μπάρα για άκρη οθόνης"),
         }
     }
 }
@@ -166,16 +168,16 @@ impl Anchor {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Anchor::TopLeft => "Πάνω αριστερά",
-            Anchor::TopCenter => "Πάνω κέντρο",
-            Anchor::TopRight => "Πάνω δεξιά",
-            Anchor::MiddleLeft => "Μέση αριστερά",
-            Anchor::Center => "Κέντρο",
-            Anchor::MiddleRight => "Μέση δεξιά",
-            Anchor::BottomLeft => "Κάτω αριστερά",
-            Anchor::BottomCenter => "Κάτω κέντρο",
-            Anchor::BottomRight => "Κάτω δεξιά",
-            Anchor::Custom => "Ελεύθερη θέση",
+            Anchor::TopLeft => t("Top left", "Πάνω αριστερά"),
+            Anchor::TopCenter => t("Top center", "Πάνω κέντρο"),
+            Anchor::TopRight => t("Top right", "Πάνω δεξιά"),
+            Anchor::MiddleLeft => t("Middle left", "Μέση αριστερά"),
+            Anchor::Center => t("Center", "Κέντρο"),
+            Anchor::MiddleRight => t("Middle right", "Μέση δεξιά"),
+            Anchor::BottomLeft => t("Bottom left", "Κάτω αριστερά"),
+            Anchor::BottomCenter => t("Bottom center", "Κάτω κέντρο"),
+            Anchor::BottomRight => t("Bottom right", "Κάτω δεξιά"),
+            Anchor::Custom => t("Free position", "Ελεύθερη θέση"),
         }
     }
 }
@@ -204,6 +206,7 @@ pub enum TaskMgrButton {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
+    pub language: Lang,
     pub style: Style,
     pub theme: Theme,
     pub anchor: Anchor,
@@ -250,6 +253,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Lang::En,
             style: Style::Card,
             theme: Theme::Glass,
             anchor: Anchor::BottomRight,
@@ -299,5 +303,11 @@ mod tests {
         let s = Settings::default();
         assert!(s.monitors.is_empty());
         assert_eq!(s.ping_target, "1.1.1.1");
+    }
+    #[test]
+    fn language_defaults_to_english_for_old_settings() {
+        let old: Settings = serde_json::from_str(r#"{"style":"Card"}"#).unwrap();
+        assert_eq!(old.language, Lang::En);
+        assert_eq!(Settings::default().language, Lang::En);
     }
 }

@@ -1,5 +1,6 @@
 //! Update check against the GitHub releases of the repo, and self-update.
 
+use crate::i18n::t;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,7 +70,7 @@ pub fn check(shared: Shared) {
             let mut resp = req.call().map_err(|e| e.to_string())?;
             let code = resp.status().as_u16();
             if code == 404 {
-                return Err("Δεν βρέθηκε release.".into());
+                return Err(t("No release found.", "Δεν βρέθηκε release.").into());
             }
             if code >= 400 {
                 return Err(format!("GitHub HTTP {code}"));
@@ -100,7 +101,7 @@ pub fn install(shared: Shared, asset_api: String) {
             let req = agent().get(&asset_api).header("Accept", "application/octet-stream");
             let mut resp = req.call().map_err(|e| e.to_string())?;
             if resp.status().as_u16() >= 400 {
-                return Err(format!("Λήψη: HTTP {}", resp.status().as_u16()));
+                return Err(format!("{}: HTTP {}", t("Download", "Λήψη"), resp.status().as_u16()));
             }
             let bytes = resp
                 .body_mut()
@@ -109,17 +110,17 @@ pub fn install(shared: Shared, asset_api: String) {
                 .read_to_vec()
                 .map_err(|e| e.to_string())?;
             if bytes.len() < 1024 * 100 || &bytes[..2] != b"MZ" {
-                return Err("Το αρχείο που κατέβηκε δεν είναι exe.".into());
+                return Err(t("The downloaded file is not an exe.", "Το αρχείο που κατέβηκε δεν είναι exe.").into());
             }
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let new = exe.with_extension("new");
             let old = exe.with_extension("old.exe");
-            std::fs::write(&new, &bytes).map_err(|e| format!("Εγγραφή: {e}"))?;
+            std::fs::write(&new, &bytes).map_err(|e| format!("{}: {e}", t("Write", "Εγγραφή")))?;
             let _ = std::fs::remove_file(&old);
-            std::fs::rename(&exe, &old).map_err(|e| format!("Μετονομασία: {e}"))?;
+            std::fs::rename(&exe, &old).map_err(|e| format!("{}: {e}", t("Rename", "Μετονομασία")))?;
             if let Err(e) = std::fs::rename(&new, &exe) {
                 let _ = std::fs::rename(&old, &exe);
-                return Err(format!("Αντικατάσταση: {e}"));
+                return Err(format!("{}: {e}", t("Replace", "Αντικατάσταση")));
             }
             std::process::Command::new(&exe)
                 .arg("--updated")

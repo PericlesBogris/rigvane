@@ -1,12 +1,12 @@
 //! VitalPane Sensor: reads the CPU temperature through PawnIO.
 
+pub mod files;
 pub mod location;
 pub use location::*;
 pub mod sampler;
 pub use sampler::*;
+pub use vitalpane_proto::cpu::{decode_family_model, is_supported};
 
-#[cfg(windows)]
-pub mod cpu;
 #[cfg(windows)]
 pub mod engine;
 #[cfg(windows)]

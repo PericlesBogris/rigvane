@@ -1,6 +1,7 @@
 //! The settings window: sidebar navigation + pages of setting rows,
 //! in the spirit of the Windows 11 Settings app.
 
+use crate::i18n::t;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{
@@ -90,26 +91,26 @@ impl Page {
     ];
     fn title(self) -> &'static str {
         match self {
-            Page::Appearance => "Εμφάνιση",
-            Page::Position => "Θέση",
-            Page::Metrics => "Τι δείχνει",
-            Page::Network => "Δίκτυο & ping",
+            Page::Appearance => t("Appearance", "Εμφάνιση"),
+            Page::Position => t("Position", "Θέση"),
+            Page::Metrics => t("What it shows", "Τι δείχνει"),
+            Page::Network => t("Network & ping", "Δίκτυο & ping"),
             Page::Servers => "Servers & sites",
-            Page::Alerts => "Ειδοποιήσεις",
-            Page::Shortcuts => "Tray & συντομεύσεις",
-            Page::Updates => "Ενημερώσεις",
+            Page::Alerts => t("Alerts", "Ειδοποιήσεις"),
+            Page::Shortcuts => t("Tray & shortcuts", "Tray & συντομεύσεις"),
+            Page::Updates => t("Updates", "Ενημερώσεις"),
         }
     }
     fn subtitle(self) -> &'static str {
         match self {
-            Page::Appearance => "Στυλ, χρώματα και μέγεθος του widget.",
-            Page::Position => "Πού κάθεται το widget στην οθόνη και πώς συμπεριφέρεται.",
-            Page::Metrics => "Διάλεξε ποιες τιμές εμφανίζονται.",
-            Page::Network => "Μονάδες, κάρτα δικτύου και ping.",
-            Page::Servers => "Έλεγχος ότι τα sites και οι servers σου είναι online.",
-            Page::Alerts => "Ειδοποιήσεις των Windows για θερμοκρασίες και σύνδεση.",
-            Page::Shortcuts => "Πλήκτρα, tray, Task Manager και εκκίνηση.",
-            Page::Updates => "Έκδοση και αυτόματες ενημερώσεις από το GitHub.",
+            Page::Appearance => t("Style, colors and size of the widget.", "Στυλ, χρώματα και μέγεθος του widget."),
+            Page::Position => t("Where the widget sits on screen and how it behaves.", "Πού κάθεται το widget στην οθόνη και πώς συμπεριφέρεται."),
+            Page::Metrics => t("Choose which values are shown.", "Διάλεξε ποιες τιμές εμφανίζονται."),
+            Page::Network => t("Units, network adapter and ping.", "Μονάδες, κάρτα δικτύου και ping."),
+            Page::Servers => t("Checks that your sites and servers are online.", "Έλεγχος ότι τα sites και οι servers σου είναι online."),
+            Page::Alerts => t("Windows notifications for temperatures and connection.", "Ειδοποιήσεις των Windows για θερμοκρασίες και σύνδεση."),
+            Page::Shortcuts => t("Keys, tray, Task Manager and startup.", "Πλήκτρα, tray, Task Manager και εκκίνηση."),
+            Page::Updates => t("Version and automatic updates from GitHub.", "Έκδοση και αυτόματες ενημερώσεις από το GitHub."),
         }
     }
     fn icon(self) -> &'static str {
@@ -449,16 +450,16 @@ fn sidebar(ui: &mut Ui, page: &mut Page, action: &mut Action) {
 
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
         let w = ui.available_width();
-        ui.label(RichText::new("Το Χ κλείνει μόνο αυτό το παράθυρο.").font(regular(10.5)).color(SUB.gamma_multiply(0.8)));
+        ui.label(RichText::new(t("The X closes only this window.", "Το Χ κλείνει μόνο αυτό το παράθυρο.")).font(regular(10.5)).color(SUB.gamma_multiply(0.8)));
         ui.add_space(4.0);
-        if icon_button_sized(ui, ic::POWER, "Έξοδος", false, Some(vec2(w, 34.0)), BAD)
-            .on_hover_text("Κλείνει τελείως το VitalPane")
+        if icon_button_sized(ui, ic::POWER, t("Quit", "Έξοδος"), false, Some(vec2(w, 34.0)), BAD)
+            .on_hover_text(t("Closes VitalPane completely", "Κλείνει τελείως το VitalPane"))
             .clicked()
         {
             *action = Action::Quit;
         }
-        if icon_button_sized(ui, ic::MINIMIZE, "Όλα στο tray", false, Some(vec2(w, 34.0)), TEXT)
-            .on_hover_text("Κρύβει widget και ρυθμίσεις")
+        if icon_button_sized(ui, ic::MINIMIZE, t("All to tray", "Όλα στο tray"), false, Some(vec2(w, 34.0)), TEXT)
+            .on_hover_text(t("Hides the widget and settings", "Κρύβει widget και ρυθμίσεις"))
             .clicked()
         {
             *action = Action::ToTray;
@@ -509,14 +510,23 @@ fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
         p.text(
             rect.left_top() + vec2(14.0, 12.0),
             Align2::LEFT_TOP,
-            "ΖΩΝΤΑΝΗ ΠΡΟΕΠΙΣΚΟΠΗΣΗ",
+            t("LIVE PREVIEW", "ΖΩΝΤΑΝΗ ΠΡΟΕΠΙΣΚΟΠΗΣΗ"),
             semibold(10.5),
             Color32::from_white_alpha(150),
         );
     }
     draw_preview(ui, Rect::from_min_max(rect.min + vec2(10.0, 30.0), rect.max - vec2(10.0, 10.0)), s, live, s.scale.min(1.2));
 
-    group(ui, "Στυλ");
+    group(ui, t("Language", "Γλώσσα"));
+    row(ui, t("Interface language", "Γλώσσα εμφάνισης"), None, |ui| {
+        egui::ComboBox::from_id_salt("language").selected_text(s.language.name()).show_ui(ui, |ui| {
+            for l in crate::i18n::Lang::ALL {
+                ui.selectable_value(&mut s.language, l, l.name());
+            }
+        });
+    });
+
+    group(ui, t("Style", "Στυλ"));
     let gap = 10.0;
     let cols = if ui.available_width() > 600.0 { 4 } else { 2 };
     let tw = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
@@ -548,7 +558,7 @@ fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
         }
     });
 
-    group(ui, "Θέμα");
+    group(ui, t("Theme", "Θέμα"));
     let cols = if ui.available_width() > 600.0 { 6 } else { 3 };
     let tw = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
     egui::Grid::new("themes").spacing(vec2(gap, gap)).show(ui, |ui| {
@@ -591,14 +601,14 @@ fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
         }
     });
 
-    group(ui, "Μέγεθος & υλικό");
-    row(ui, "Διαφάνεια φόντου", Some("Πόσο συμπαγές είναι το φόντο του widget."), |ui| {
+    group(ui, t("Size & material", "Μέγεθος & υλικό"));
+    row(ui, t("Background opacity", "Διαφάνεια φόντου"), Some(t("How solid the widget background is.", "Πόσο συμπαγές είναι το φόντο του widget.")), |ui| {
         slider_f32(ui, &mut s.opacity, 0.2..=1.0, |v| format!("{:.0}%", v * 100.0));
     });
-    row(ui, "Μέγεθος", Some("Κλίμακα όλου του widget."), |ui| {
+    row(ui, t("Size", "Μέγεθος"), Some(t("Scale of the whole widget.", "Κλίμακα όλου του widget.")), |ui| {
         slider_f32(ui, &mut s.scale, 0.75..=2.0, |v| format!("{:.0}%", v * 100.0));
     });
-    row(ui, "Στρογγύλεμα γωνιών", None, |ui| {
+    row(ui, t("Corner rounding", "Στρογγύλεμα γωνιών"), None, |ui| {
         slider_f32(ui, &mut s.corner, 0.0..=20.0, |v| format!("{v:.0} px"));
     });
 }
@@ -664,71 +674,71 @@ fn page_position(ui: &mut Ui, s: &mut Settings) {
         monitor_picker(ui, s);
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(s.anchor.name()).font(semibold(15.0)).color(TEXT));
-            ui.label(RichText::new("Κλικ σε μια θέση, ή σύρε το widget με το ποντίκι.").font(regular(11.5)).color(SUB));
+            ui.label(RichText::new(t("Click a position, or drag the widget with the mouse.", "Κλικ σε μια θέση, ή σύρε το widget με το ποντίκι.")).font(regular(11.5)).color(SUB));
         });
         ui.add_space(2.0);
     });
     ui.add_space(4.0);
 
     let mut free = s.anchor == Anchor::Custom;
-    row(ui, "Ελεύθερη θέση", Some("Το widget μένει όπου το άφησες με σύρσιμο."), |ui| {
+    row(ui, t("Free position", "Ελεύθερη θέση"), Some(t("The widget stays where you dragged it.", "Το widget μένει όπου το άφησες με σύρσιμο.")), |ui| {
         if toggle(ui, &mut free).changed() {
             s.anchor = if free { Anchor::Custom } else { Anchor::BottomRight };
         }
     });
-    row(ui, "Απόσταση από την άκρη", Some("Κενό ανάμεσα στο widget και την άκρη της οθόνης ή το taskbar."), |ui| {
+    row(ui, t("Distance from the edge", "Απόσταση από την άκρη"), Some(t("Gap between the widget and the screen edge or taskbar.", "Κενό ανάμεσα στο widget και την άκρη της οθόνης ή το taskbar.")), |ui| {
         ui.add_enabled_ui(s.anchor != Anchor::Custom, |ui| {
             slider_f32(ui, &mut s.margin, 0.0..=80.0, |v| format!("{v:.0} px"));
         });
     });
 
-    group(ui, "Συμπεριφορά");
-    row(ui, "Πάντα από πάνω", Some("Μένει πάνω από όλα τα παράθυρα."), |ui| {
+    group(ui, t("Behavior", "Συμπεριφορά"));
+    row(ui, t("Always on top", "Πάντα από πάνω"), Some(t("Stays above all windows.", "Μένει πάνω από όλα τα παράθυρα.")), |ui| {
         toggle(ui, &mut s.always_on_top);
     });
-    row(ui, "Τα κλικ περνάνε από μέσα", Some("Το widget αγνοεί το ποντίκι. Ρυθμίσεις μόνο από το tray ή με Ctrl+Alt+M."), |ui| {
+    row(ui, t("Click-through", "Τα κλικ περνάνε από μέσα"), Some(t("The widget ignores the mouse. Settings only from the tray or with Ctrl+Alt+M.", "Το widget αγνοεί το ποντίκι. Ρυθμίσεις μόνο από το tray ή με Ctrl+Alt+M.")), |ui| {
         toggle(ui, &mut s.click_through);
     });
-    row(ui, "Κρυμμένο widget", Some("Μένει μόνο το εικονίδιο στο tray."), |ui| {
+    row(ui, t("Hidden widget", "Κρυμμένο widget"), Some(t("Only the tray icon remains.", "Μένει μόνο το εικονίδιο στο tray.")), |ui| {
         toggle(ui, &mut s.hidden);
     });
 }
 
 fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
     let has_gpu = live.snap.gpu.is_some();
-    group(ui, "Δίκτυο");
-    row(ui, "Ταχύτητα δικτύου", Some("Download και upload σε πραγματικό χρόνο, με γράφημα."), |ui| {
+    group(ui, t("Network", "Δίκτυο"));
+    row(ui, t("Network speed", "Ταχύτητα δικτύου"), Some(t("Live download and upload, with a graph.", "Download και upload σε πραγματικό χρόνο, με γράφημα.")), |ui| {
         toggle(ui, &mut s.show_net);
     });
-    row(ui, "Ping", Some("Καθυστέρηση και απώλεια πακέτων. Ο στόχος αλλάζει στη σελίδα «Δίκτυο & ping»."), |ui| {
+    row(ui, "Ping", Some(t("Latency and packet loss. The target is set on the \"Network & ping\" page.", "Καθυστέρηση και απώλεια πακέτων. Ο στόχος αλλάζει στη σελίδα «Δίκτυο & ping».")), |ui| {
         toggle(ui, &mut s.show_ping);
     });
-    row(ui, "Servers & sites", Some("Σύνοψη για το αν είναι online τα sites που παρακολουθείς."), |ui| {
+    row(ui, "Servers & sites", Some(t("Summary of whether the sites you watch are online.", "Σύνοψη για το αν είναι online τα sites που παρακολουθείς.")), |ui| {
         toggle(ui, &mut s.show_monitors);
     });
 
     group(ui, "Hardware");
-    row(ui, "CPU", Some("Χρήση επεξεργαστή."), |ui| {
+    row(ui, "CPU", Some(t("Processor usage.", "Χρήση επεξεργαστή.")), |ui| {
         toggle(ui, &mut s.show_cpu);
     });
-    row(ui, "GPU", Some(if has_gpu { "Χρήση κάρτας γραφικών και κατανάλωση." } else { "Δεν βρέθηκε κάρτα NVIDIA." }), |ui| {
+    row(ui, "GPU", Some(if has_gpu { t("Graphics card usage and power draw.", "Χρήση κάρτας γραφικών και κατανάλωση.") } else { t("No NVIDIA card found.", "Δεν βρέθηκε κάρτα NVIDIA.") }), |ui| {
         ui.add_enabled_ui(has_gpu, |ui| {
             toggle(ui, &mut s.show_gpu);
         });
     });
-    row(ui, "RAM", Some("Μνήμη σε χρήση από το σύνολο."), |ui| {
+    row(ui, "RAM", Some(t("Memory in use out of the total.", "Μνήμη σε χρήση από το σύνολο.")), |ui| {
         toggle(ui, &mut s.show_ram);
     });
-    row(ui, "VRAM", Some("Μνήμη της κάρτας γραφικών (στο στυλ Card)."), |ui| {
+    row(ui, "VRAM", Some(t("Graphics card memory (in the Card style).", "Μνήμη της κάρτας γραφικών (στο στυλ Card).")), |ui| {
         ui.add_enabled_ui(has_gpu, |ui| {
             toggle(ui, &mut s.show_vram);
         });
     });
-    row(ui, "Θερμοκρασίες", Some("Δίπλα σε CPU και GPU. Κίτρινο από 70°C, κόκκινο από 82°C."), |ui| {
+    row(ui, t("Temperatures", "Θερμοκρασίες"), Some(t("Next to CPU and GPU. Yellow from 70°C, red from 82°C.", "Δίπλα σε CPU και GPU. Κίτρινο από 70°C, κόκκινο από 82°C.")), |ui| {
         toggle(ui, &mut s.show_temps);
     });
 
-    group(ui, "Το σύστημά σου");
+    group(ui, t("Your system", "Το σύστημά σου"));
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         egui::Grid::new("hw").num_columns(2).spacing(vec2(22.0, 8.0)).show(ui, |ui| {
@@ -737,14 +747,14 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
                 ui.label(RichText::new(v).font(semibold(12.5)).color(TEXT));
                 ui.end_row();
             };
-            kv(ui, "Επεξεργαστής", if live.snap.cpu_name.is_empty() { "…".into() } else { live.snap.cpu_name.clone() });
-            kv(ui, "Κάρτα γραφικών", live.snap.gpu.as_ref().map(|g| g.name.clone()).unwrap_or_else(|| "Δεν βρέθηκε NVIDIA".into()));
+            kv(ui, t("Processor", "Επεξεργαστής"), if live.snap.cpu_name.is_empty() { "…".into() } else { live.snap.cpu_name.clone() });
+            kv(ui, t("Graphics card", "Κάρτα γραφικών"), live.snap.gpu.as_ref().map(|g| g.name.clone()).unwrap_or_else(|| t("No NVIDIA found", "Δεν βρέθηκε NVIDIA").into()));
             kv(
                 ui,
-                "Θερμοκρασία CPU",
+                t("CPU temperature", "Θερμοκρασία CPU"),
                 match live.snap.cpu_temp {
                     Some(t) => format!("{t:.0}°C · {}", live.snap.cpu_temp_source),
-                    None => "Δεν υπάρχει πηγή".into(),
+                    None => t("No source", "Δεν υπάρχει πηγή").into(),
                 },
             );
         });
@@ -755,61 +765,67 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
 
 fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
     use crate::sensor_install::{SensorOp, SensorView};
-    group(ui, "Αισθητήρας θερμοκρασίας");
+    group(ui, t("Temperature sensor", "Αισθητήρας θερμοκρασίας"));
     let working = matches!(live.sensor_op, SensorOp::Working);
     let (status, col) = match live.sensor {
-        SensorView::NotBundled => ("Δεν περιέχεται σε αυτό το build".to_string(), WARN),
-        SensorView::NoPawnio { .. } => ("Λείπει το PawnIO".to_string(), WARN),
-        SensorView::NotInstalled => ("Δεν είναι ενεργός".to_string(), SUB),
-        SensorView::NotResponding => ("Εγκατεστημένος, χωρίς απόκριση".to_string(), WARN),
-        SensorView::Running { version, needs_update: false } => (format!("Λειτουργεί · v{version}"), GOOD),
-        SensorView::Running { version, needs_update: true } => (format!("Παλιά έκδοση v{version}"), WARN),
+        SensorView::NotBundled => (t("Not included in this build", "Δεν περιέχεται σε αυτό το build").to_string(), WARN),
+        SensorView::Unsupported { .. } => (t("CPU not supported", "Μη υποστηριζόμενη CPU").to_string(), SUB),
+        SensorView::NoPawnio { .. } => (t("PawnIO missing", "Λείπει το PawnIO").to_string(), WARN),
+        SensorView::NotInstalled => (t("Not active", "Δεν είναι ενεργός").to_string(), SUB),
+        SensorView::NotResponding => (t("Installed, not responding", "Εγκατεστημένος, χωρίς απόκριση").to_string(), WARN),
+        SensorView::Running { version, needs_update: false } => (format!("{} · v{version}", t("Running", "Λειτουργεί")), GOOD),
+        SensorView::Running { version, needs_update: true } => (format!("{} v{version}", t("Old version", "Παλιά έκδοση")), WARN),
         SensorView::Error(e) => (e.clone(), BAD),
     };
     row(
         ui,
         "VitalPane Sensor",
-        Some("Μικρή υπηρεσία των Windows που διαβάζει μόνο τη θερμοκρασία του AMD Ryzen μέσω PawnIO. Το widget μένει χωρίς δικαιώματα διαχειριστή."),
+        Some(t("A small Windows service that only reads the AMD Ryzen temperature through PawnIO. The widget itself stays without administrator rights.", "Μικρή υπηρεσία των Windows που διαβάζει μόνο τη θερμοκρασία του AMD Ryzen μέσω PawnIO. Το widget μένει χωρίς δικαιώματα διαχειριστή.")),
         |ui| pill(ui, &status, col),
     );
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.add_enabled_ui(!working, |ui| match live.sensor {
             SensorView::NotBundled => {}
+            SensorView::Unsupported { installed } => {
+                if *installed && icon_button(ui, ic::DELETE, t("Uninstall", "Απεγκατάσταση"), false).clicked() {
+                    *action = Action::UninstallSensor;
+                }
+            }
             SensorView::NoPawnio { installed } => {
-                if icon_button(ui, ic::OPEN, "Λήψη PawnIO", true).clicked() {
+                if icon_button(ui, ic::OPEN, t("Get PawnIO", "Λήψη PawnIO"), true).clicked() {
                     *action = Action::OpenUrl("https://pawnio.eu".into());
                 }
-                if *installed && icon_button(ui, ic::DELETE, "Απεγκατάσταση", false).clicked() {
+                if *installed && icon_button(ui, ic::DELETE, t("Uninstall", "Απεγκατάσταση"), false).clicked() {
                     *action = Action::UninstallSensor;
                 }
             }
             SensorView::NotInstalled => {
-                if icon_button(ui, ic::DOWNLOAD, "Ενεργοποίηση θερμοκρασίας CPU", true).clicked() {
+                if icon_button(ui, ic::DOWNLOAD, t("Enable CPU temperature", "Ενεργοποίηση θερμοκρασίας CPU"), true).clicked() {
                     *action = Action::InstallSensor;
                 }
             }
             SensorView::Running { needs_update, .. } => {
-                if *needs_update && icon_button(ui, ic::REFRESH, "Ενημέρωση αισθητήρα", true).clicked() {
+                if *needs_update && icon_button(ui, ic::REFRESH, t("Update sensor", "Ενημέρωση αισθητήρα"), true).clicked() {
                     *action = Action::InstallSensor;
                 }
-                if icon_button(ui, ic::DELETE, "Απεγκατάσταση", false).clicked() {
+                if icon_button(ui, ic::DELETE, t("Uninstall", "Απεγκατάσταση"), false).clicked() {
                     *action = Action::UninstallSensor;
                 }
             }
             SensorView::NotResponding | SensorView::Error(_) => {
-                if icon_button(ui, ic::REFRESH, "Επανεγκατάσταση", true).clicked() {
+                if icon_button(ui, ic::REFRESH, t("Reinstall", "Επανεγκατάσταση"), true).clicked() {
                     *action = Action::InstallSensor;
                 }
-                if icon_button(ui, ic::DELETE, "Απεγκατάσταση", false).clicked() {
+                if icon_button(ui, ic::DELETE, t("Uninstall", "Απεγκατάσταση"), false).clicked() {
                     *action = Action::UninstallSensor;
                 }
             }
         });
     });
     match live.sensor_op {
-        SensorOp::Working => note(ui, ic::INFO, ACCENT, "Περιμένει την έγκριση των Windows (UAC)…"),
-        SensorOp::Cancelled => note(ui, ic::INFO, SUB, "Ακυρώθηκε."),
+        SensorOp::Working => note(ui, ic::INFO, ACCENT, t("Waiting for Windows approval (UAC)…", "Περιμένει την έγκριση των Windows (UAC)…")),
+        SensorOp::Cancelled => note(ui, ic::INFO, SUB, t("Cancelled.", "Ακυρώθηκε.")),
         SensorOp::Failed(e) => note(ui, ic::WARNING, BAD, e),
         SensorOp::Done | SensorOp::Idle => {}
     }
@@ -818,56 +834,65 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
             ui,
             ic::INFO,
             ACCENT,
-            "Το PawnIO είναι ο υπογεγραμμένος driver που επιτρέπει την ανάγνωση της θερμοκρασίας. Εγκατέστησέ το από το pawnio.eu και μετά ενεργοποίησε τον αισθητήρα.",
+            t("PawnIO is the signed driver that lets the temperature be read. Install it from pawnio.eu, then enable the sensor.", "Το PawnIO είναι ο υπογεγραμμένος driver που επιτρέπει την ανάγνωση της θερμοκρασίας. Εγκατέστησέ το από το pawnio.eu και μετά ενεργοποίησε τον αισθητήρα."),
+        ),
+        SensorView::Unsupported { .. } => note(
+            ui,
+            ic::INFO,
+            ACCENT,
+            t(
+                "The sensor reads AMD Ryzen and Threadripper CPUs (family 17h to 1Ah). On other CPUs VitalPane takes the temperature from LibreHardwareMonitor if it is running.",
+                "Ο αισθητήρας διαβάζει AMD Ryzen και Threadripper (family 17h έως 1Ah). Σε άλλους επεξεργαστές το VitalPane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει.",
+            ),
         ),
         SensorView::NotInstalled => note(
             ui,
             ic::INFO,
             ACCENT,
-            "Η ενεργοποίηση ζητά άδεια διαχειριστή μία φορά και αντιγράφει τον αισθητήρα στο Program Files\\VitalPane. Χωρίς αυτόν, το VitalPane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει.",
+            t("Enabling asks for administrator permission once and copies the sensor to Program Files\\VitalPane. Without it, VitalPane takes the temperature from LibreHardwareMonitor if it is running.", "Η ενεργοποίηση ζητά άδεια διαχειριστή μία φορά και αντιγράφει τον αισθητήρα στο Program Files\\VitalPane. Χωρίς αυτόν, το VitalPane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει."),
         ),
         _ => {}
     }
 }
 
 fn page_network(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
-    group(ui, "Μέτρηση");
-    row(ui, "Μονάδες", Some("Bytes ανά δευτερόλεπτο ή bits (όπως η ταχύτητα της γραμμής σου)."), |ui| {
+    group(ui, t("Measurement", "Μέτρηση"));
+    row(ui, t("Units", "Μονάδες"), Some(t("Bytes per second, or bits (like your line speed).", "Bytes ανά δευτερόλεπτο ή bits (όπως η ταχύτητα της γραμμής σου).")), |ui| {
         segmented(ui, &mut s.units, &[(Units::Bytes, "MB/s"), (Units::Bits, "Mbps")]);
     });
-    row(ui, "Κάρτα δικτύου", Some("Το «Αυτόματα» αγνοεί εικονικές κάρτες (WSL, Docker, Tailscale, VPN) για να μη μετράει διπλά."), |ui| {
+    row(ui, t("Network adapter", "Κάρτα δικτύου"), Some(t("\"Automatic\" skips virtual adapters (WSL, Docker, Tailscale, VPN) so traffic is not counted twice.", "Το «Αυτόματα» αγνοεί εικονικές κάρτες (WSL, Docker, Tailscale, VPN) για να μη μετράει διπλά.")), |ui| {
         let current = match &s.iface {
-            Iface::Auto => "Αυτόματα".to_string(),
-            Iface::All => "Όλες".to_string(),
+            Iface::Auto => t("Automatic", "Αυτόματα").to_string(),
+            Iface::All => t("All", "Όλες").to_string(),
             Iface::Named(n) => n.clone(),
         };
         egui::ComboBox::from_id_salt("iface").width(240.0).selected_text(current).show_ui(ui, |ui| {
-            ui.selectable_value(&mut s.iface, Iface::Auto, "Αυτόματα (φυσικές κάρτες)");
-            ui.selectable_value(&mut s.iface, Iface::All, "Όλες");
+            ui.selectable_value(&mut s.iface, Iface::Auto, t("Automatic (physical adapters)", "Αυτόματα (φυσικές κάρτες)"));
+            ui.selectable_value(&mut s.iface, Iface::All, t("All", "Όλες"));
             ui.separator();
             for (name, _) in &live.net.interfaces {
                 ui.selectable_value(&mut s.iface, Iface::Named(name.clone()), name);
             }
         });
     });
-    row(ui, "Ανανέωση", Some("Πόσο συχνά διαβάζονται οι τιμές."), |ui| {
+    row(ui, t("Refresh", "Ανανέωση"), Some(t("How often the values are read.", "Πόσο συχνά διαβάζονται οι τιμές.")), |ui| {
         segmented(ui, &mut s.interval_ms, &[(500u64, "0.5 s"), (1000, "1 s"), (2000, "2 s")]);
     });
-    row(ui, "Ιστορικό γραφήματος", Some("Πόσα δείγματα χωράει το γράφημα."), |ui| {
+    row(ui, t("Graph history", "Ιστορικό γραφήματος"), Some(t("How many samples the graph holds.", "Πόσα δείγματα χωράει το γράφημα.")), |ui| {
         let mut h = s.history_secs as f32;
         if slider_f32(ui, &mut h, 20.0..=180.0, |v| format!("{v:.0}")).changed() {
             s.history_secs = h as usize;
         }
     });
-    row(ui, "Σύνολα συνεδρίας & peak", Some("Πόσα δεδομένα πέρασαν από τότε που άνοιξε το VitalPane."), |ui| {
+    row(ui, t("Session totals & peak", "Σύνολα συνεδρίας & peak"), Some(t("How much data passed since VitalPane started.", "Πόσα δεδομένα πέρασαν από τότε που άνοιξε το VitalPane.")), |ui| {
         toggle(ui, &mut s.show_totals);
-        if ui.button("Μηδενισμός").clicked() {
+        if ui.button(t("Reset", "Μηδενισμός")).clicked() {
             *action = Action::ResetTotals;
         }
     });
 
     group(ui, "Ping");
-    row(ui, "Στόχος", Some("IP ή domain, π.χ. 1.1.1.1, 8.8.8.8 ή ο server σου."), |ui| {
+    row(ui, t("Target", "Στόχος"), Some(t("IP or domain, e.g. 1.1.1.1, 8.8.8.8 or your server.", "IP ή domain, π.χ. 1.1.1.1, 8.8.8.8 ή ο server σου.")), |ui| {
         toggle(ui, &mut s.show_ping);
         ui.add(TextEdit::singleline(&mut s.ping_target).desired_width(180.0).margin(vec2(8.0, 6.0)));
     });
@@ -894,22 +919,22 @@ fn page_network(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
                 (None, true) => "timeout".into(),
                 _ => "—".into(),
             };
-            stat(ui, "Τώρα", now, now_col);
-            stat(ui, "Μέσος όρος", p.avg.map(|m| format!("{m:.0} ms")).unwrap_or_else(|| "—".into()), TEXT);
-            stat(ui, "Απώλεια", format!("{:.0}%", p.loss_pct), if p.loss_pct > 0.0 { WARN } else { TEXT });
+            stat(ui, t("Now", "Τώρα"), now, now_col);
+            stat(ui, t("Average", "Μέσος όρος"), p.avg.map(|m| format!("{m:.0} ms")).unwrap_or_else(|| "—".into()), TEXT);
+            stat(ui, t("Loss", "Απώλεια"), format!("{:.0}%", p.loss_pct), if p.loss_pct > 0.0 { WARN } else { TEXT });
         });
         if p.samples > 0 && !p.resolved {
-            ui.label(RichText::new("Δεν βρέθηκε ο host.").font(regular(11.5)).color(BAD));
+            ui.label(RichText::new(t("Host not found.", "Δεν βρέθηκε ο host.")).font(regular(11.5)).color(BAD));
         }
     });
 }
 
 fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
     ui.horizontal(|ui| {
-        if icon_button(ui, ic::ADD, "Προσθήκη", true).clicked() {
-            s.monitors.push(MonitorCfg { name: "Νέο site".into(), target: "https://".into() });
+        if icon_button(ui, ic::ADD, t("Add", "Προσθήκη"), true).clicked() {
+            s.monitors.push(MonitorCfg { name: t("New site", "Νέο site").into(), target: "https://".into() });
         }
-        if icon_button(ui, ic::REFRESH, "Έλεγχος τώρα", false).clicked() {
+        if icon_button(ui, ic::REFRESH, t("Check now", "Έλεγχος τώρα"), false).clicked() {
             *action = Action::RunChecks;
         }
     });
@@ -921,7 +946,7 @@ fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
         let (dot, status) = match st.and_then(|x| x.up) {
             Some(true) => (GOOD, st.and_then(|x| x.ms).map(|v| format!("Online · {v:.0} ms")).unwrap_or_else(|| "Online".into())),
             Some(false) => (BAD, "Offline".to_string()),
-            None => (SUB, "Αναμονή…".to_string()),
+            None => (SUB, t("Waiting…", "Αναμονή…").to_string()),
         };
         ui.push_id(i, |ui| {
             card_frame().show(ui, |ui| {
@@ -943,7 +968,7 @@ fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
                         } else {
                             egui::Button::new(RichText::new("×").color(SUB)).frame(false)
                         };
-                        if ui.add(del).on_hover_text("Αφαίρεση").clicked() {
+                        if ui.add(del).on_hover_text(t("Remove", "Αφαίρεση")).clicked() {
                             remove = Some(i);
                         }
                         ui.add_space(4.0);
@@ -981,15 +1006,15 @@ fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
         s.monitors.remove(i);
     }
     if s.monitors.is_empty() {
-        note(ui, ic::INFO, ACCENT, "Δεν υπάρχουν servers. Πάτα «Προσθήκη».");
+        note(ui, ic::INFO, ACCENT, t("No servers yet. Press \"Add\".", "Δεν υπάρχουν servers. Πάτα «Προσθήκη»."));
     }
 
-    group(ui, "Ρυθμίσεις ελέγχου");
-    row(ui, "Έλεγχος κάθε", None, |ui| {
+    group(ui, t("Check settings", "Ρυθμίσεις ελέγχου"));
+    row(ui, t("Check every", "Έλεγχος κάθε"), None, |ui| {
         let mut v = s.monitor_interval_s as f32;
         let r = slider_f32(ui, &mut v, 30.0..=600.0, |x| {
             if x >= 60.0 {
-                format!("{:.1} λεπτά", x / 60.0)
+                format!("{:.1} {}", x / 60.0, t("min", "λεπτά"))
             } else {
                 format!("{x:.0} s")
             }
@@ -998,10 +1023,10 @@ fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
             s.monitor_interval_s = v as u64;
         }
     });
-    row(ui, "Ειδοποίηση όταν πέφτει ή επανέρχεται", Some("Ένα «offline» μετράει μετά από 2 αποτυχημένους ελέγχους στη σειρά."), |ui| {
+    row(ui, t("Notify when it goes down or comes back", "Ειδοποίηση όταν πέφτει ή επανέρχεται"), Some(t("A site counts as offline after 2 failed checks in a row.", "Ένα «offline» μετράει μετά από 2 αποτυχημένους ελέγχους στη σειρά.")), |ui| {
         toggle(ui, &mut s.notify_monitors);
     });
-    row(ui, "Εμφάνιση στο widget", None, |ui| {
+    row(ui, t("Show on the widget", "Εμφάνιση στο widget"), None, |ui| {
         toggle(ui, &mut s.show_monitors);
     });
     ui.add_space(4.0);
@@ -1009,44 +1034,44 @@ fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
         ui,
         ic::INFO,
         ACCENT,
-        "https://… ελέγχει τη σελίδα. host:port ελέγχει σύνδεση TCP (π.χ. example.com:22 για SSH). Σκέτο host ή IP κάνει ping. Απαντήσεις 401/403/429 μετράνε ως online: ο server απαντά, απλώς μπλοκάρει bots.",
+        t("https://… checks the page. host:port checks a TCP connection (e.g. example.com:22 for SSH). A bare host or IP is pinged. Replies 401/403/429 count as online: the server answers, it just blocks bots.", "https://… ελέγχει τη σελίδα. host:port ελέγχει σύνδεση TCP (π.χ. example.com:22 για SSH). Σκέτο host ή IP κάνει ping. Απαντήσεις 401/403/429 μετράνε ως online: ο server απαντά, απλώς μπλοκάρει bots."),
     );
 }
 
 fn page_alerts(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
-    group(ui, "Θερμοκρασίες");
-    row(ui, "Ειδοποίηση υψηλής θερμοκρασίας", Some("Για CPU και GPU."), |ui| {
+    group(ui, t("Temperatures", "Θερμοκρασίες"));
+    row(ui, t("High temperature alert", "Ειδοποίηση υψηλής θερμοκρασίας"), Some(t("For CPU and GPU.", "Για CPU και GPU.")), |ui| {
         toggle(ui, &mut s.alert_temps);
     });
-    let cpu_desc = if live.snap.cpu_temp.is_none() { Some("Θέλει τον αισθητήρα θερμοκρασίας (σελίδα «Τι δείχνει»).") } else { None };
-    row(ui, "Όριο CPU", cpu_desc, |ui| {
+    let cpu_desc = if live.snap.cpu_temp.is_none() { Some(t("Needs the temperature sensor (\"What it shows\" page).", "Θέλει τον αισθητήρα θερμοκρασίας (σελίδα «Τι δείχνει»).")) } else { None };
+    row(ui, t("CPU limit", "Όριο CPU"), cpu_desc, |ui| {
         ui.add_enabled_ui(s.alert_temps, |ui| {
             slider_f32(ui, &mut s.cpu_alert_c, 60.0..=100.0, |v| format!("{v:.0} °C"));
         });
     });
-    row(ui, "Όριο GPU", None, |ui| {
+    row(ui, t("GPU limit", "Όριο GPU"), None, |ui| {
         ui.add_enabled_ui(s.alert_temps, |ui| {
             slider_f32(ui, &mut s.gpu_alert_c, 60.0..=95.0, |v| format!("{v:.0} °C"));
         });
     });
 
-    group(ui, "Σύνδεση");
-    row(ui, "Υψηλό ping ή απώλεια σύνδεσης", Some("Όταν ο μέσος όρος περάσει το όριο ή χαθούν πάνω από τα μισά πακέτα."), |ui| {
+    group(ui, t("Connection", "Σύνδεση"));
+    row(ui, t("High ping or connection loss", "Υψηλό ping ή απώλεια σύνδεσης"), Some(t("When the average passes the limit or more than half the packets are lost.", "Όταν ο μέσος όρος περάσει το όριο ή χαθούν πάνω από τα μισά πακέτα.")), |ui| {
         toggle(ui, &mut s.alert_ping);
     });
-    row(ui, "Όριο ping", None, |ui| {
+    row(ui, t("Ping limit", "Όριο ping"), None, |ui| {
         ui.add_enabled_ui(s.alert_ping, |ui| {
             slider_f32(ui, &mut s.ping_alert_ms, 50.0..=500.0, |v| format!("{v:.0} ms"));
         });
     });
 
-    group(ui, "Δοκιμή");
+    group(ui, t("Test", "Δοκιμή"));
     row(
         ui,
-        "Δοκιμαστική ειδοποίηση",
-        Some("Η ίδια ειδοποίηση δεν ξαναβγαίνει πριν περάσουν 10 λεπτά ή πριν πέσει η τιμή κάτω από το όριο."),
+        t("Test notification", "Δοκιμαστική ειδοποίηση"),
+        Some(t("The same alert does not repeat within 10 minutes or before the value drops below the limit.", "Η ίδια ειδοποίηση δεν ξαναβγαίνει πριν περάσουν 10 λεπτά ή πριν πέσει η τιμή κάτω από το όριο.")),
         |ui| {
-            if icon_button(ui, ic::BELL, "Αποστολή", false).clicked() {
+            if icon_button(ui, ic::BELL, t("Send", "Αποστολή"), false).clicked() {
                 *action = Action::TestToast;
             }
         },
@@ -1054,7 +1079,7 @@ fn page_alerts(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) 
 }
 
 fn page_shortcuts(ui: &mut Ui, s: &mut Settings, live: &Live) {
-    group(ui, "Συντομεύσεις");
+    group(ui, t("Shortcuts", "Συντομεύσεις"));
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         let line = |ui: &mut Ui, keys: &[&str], what: &str| {
@@ -1073,29 +1098,29 @@ fn page_shortcuts(ui: &mut Ui, s: &mut Settings, live: &Live) {
                 ui.label(RichText::new(what).font(regular(13.0)).color(TEXT));
             });
         };
-        line(ui, &["Ctrl", "Alt", "N"], "Εμφάνιση / απόκρυψη widget");
-        line(ui, &["Ctrl", "Alt", "M"], "Άνοιγμα / κλείσιμο ρυθμίσεων");
-        line(ui, &["Κλικ στο tray"], "Ρυθμίσεις");
-        line(ui, &["Μεσαίο κλικ στο tray"], "Εμφάνιση / απόκρυψη widget");
-        line(ui, &["Δεξί κλικ στο tray"], "Μενού: Task Manager, ενημέρωση, έξοδος");
-        line(ui, &["Δεξί κλικ στο widget"], "Ρυθμίσεις");
+        line(ui, &["Ctrl", "Alt", "N"], t("Show / hide widget", "Εμφάνιση / απόκρυψη widget"));
+        line(ui, &["Ctrl", "Alt", "M"], t("Open / close settings", "Άνοιγμα / κλείσιμο ρυθμίσεων"));
+        line(ui, &[t("Tray click", "Κλικ στο tray")], t("Settings", "Ρυθμίσεις"));
+        line(ui, &[t("Tray middle click", "Μεσαίο κλικ στο tray")], t("Show / hide widget", "Εμφάνιση / απόκρυψη widget"));
+        line(ui, &[t("Tray right click", "Δεξί κλικ στο tray")], t("Menu: Task Manager, update, quit", "Μενού: Task Manager, ενημέρωση, έξοδος"));
+        line(ui, &[t("Widget right click", "Δεξί κλικ στο widget")], t("Settings", "Ρυθμίσεις"));
     });
 
     group(ui, "Task Manager");
-    row(ui, "Κουμπί στο widget", Some("Κλικ στο εικονίδιο ανοίγει τον Task Manager."), |ui| {
+    row(ui, t("Button on the widget", "Κουμπί στο widget"), Some(t("Clicking the icon opens Task Manager.", "Κλικ στο εικονίδιο ανοίγει τον Task Manager.")), |ui| {
         segmented(
             ui,
             &mut s.taskmgr_button,
-            &[(TaskMgrButton::Off, "Κρυφό"), (TaskMgrButton::Hover, "Στο hover"), (TaskMgrButton::Always, "Πάντα")],
+            &[(TaskMgrButton::Off, t("Hidden", "Κρυφό")), (TaskMgrButton::Hover, t("On hover", "Στο hover")), (TaskMgrButton::Always, t("Always", "Πάντα"))],
         );
     });
 
-    group(ui, "Εκκίνηση");
-    row(ui, "Εκκίνηση μαζί με τα Windows", Some("Ανοίγει αυτόματα όταν συνδέεσαι."), |ui| {
+    group(ui, t("Startup", "Εκκίνηση"));
+    row(ui, t("Start with Windows", "Εκκίνηση μαζί με τα Windows"), Some(t("Opens automatically when you sign in.", "Ανοίγει αυτόματα όταν συνδέεσαι.")), |ui| {
         toggle(ui, &mut s.autostart);
     });
     if let Some(e) = live.autostart_error {
-        note(ui, ic::WARNING, BAD, &format!("Αποτυχία autostart: {e}"));
+        note(ui, ic::WARNING, BAD, &format!("{}: {e}", t("Autostart failed", "Αποτυχία autostart")));
     }
 }
 
@@ -1108,11 +1133,11 @@ fn page_updates(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
             ui.vertical(|ui| {
                 ui.label(RichText::new(format!("VitalPane {}", update::VERSION)).font(semibold(18.0)).color(TEXT));
                 let (msg, col) = match live.update {
-                    update::Status::Idle => ("Δεν έχει γίνει έλεγχος".to_string(), SUB),
-                    update::Status::Checking => ("Έλεγχος…".to_string(), SUB),
-                    update::Status::UpToDate => ("Έχεις την τελευταία έκδοση".to_string(), GOOD),
-                    update::Status::Available { version, .. } => (format!("Διαθέσιμη η έκδοση {version}"), ACCENT),
-                    update::Status::Downloading => ("Λήψη και εγκατάσταση…".to_string(), ACCENT),
+                    update::Status::Idle => (t("Not checked yet", "Δεν έχει γίνει έλεγχος").to_string(), SUB),
+                    update::Status::Checking => (t("Checking…", "Έλεγχος…").to_string(), SUB),
+                    update::Status::UpToDate => (t("You have the latest version", "Έχεις την τελευταία έκδοση").to_string(), GOOD),
+                    update::Status::Available { version, .. } => (format!("{} {version}", t("Available:", "Διαθέσιμη η έκδοση")), ACCENT),
+                    update::Status::Downloading => (t("Downloading and installing…", "Λήψη και εγκατάσταση…").to_string(), ACCENT),
                     update::Status::Error(e) => (e.clone(), WARN),
                 };
                 pill(ui, &msg, col);
@@ -1121,11 +1146,11 @@ fn page_updates(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if let update::Status::Available { asset_api: Some(_), version, .. } = live.update {
-                if icon_button(ui, ic::DOWNLOAD, &format!("Εγκατάσταση {version}"), true).clicked() {
+                if icon_button(ui, ic::DOWNLOAD, &format!("{} {version}", t("Install", "Εγκατάσταση")), true).clicked() {
                     *action = Action::InstallUpdate;
                 }
             }
-            if icon_button(ui, ic::REFRESH, "Έλεγχος τώρα", false).clicked() {
+            if icon_button(ui, ic::REFRESH, t("Check now", "Έλεγχος τώρα"), false).clicked() {
                 *action = Action::CheckUpdate;
             }
             if icon_button(ui, ic::OPEN, "Releases", false).clicked() {
@@ -1138,7 +1163,7 @@ fn page_updates(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
         });
     });
     ui.add_space(4.0);
-    row(ui, "Αυτόματος έλεγχος", Some("Κατά την εκκίνηση και κάθε 6 ώρες."), |ui| {
+    row(ui, t("Automatic check", "Αυτόματος έλεγχος"), Some(t("At startup and every 6 hours.", "Κατά την εκκίνηση και κάθε 6 ώρες.")), |ui| {
         toggle(ui, &mut s.check_updates);
     });
 }

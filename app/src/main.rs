@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod i18n;
 mod migrate;
 mod net;
 mod notify;
@@ -23,11 +24,14 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIc
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
+use i18n::t;
 use net::NetMonitor;
 use settings::{Anchor, Settings};
 
 struct Tray {
     icon: TrayIcon,
+    items: [MenuItem; 4],
+    lang: i18n::Lang,
     settings_id: MenuId,
     toggle_id: MenuId,
     taskmgr_id: MenuId,
@@ -43,6 +47,7 @@ struct App {
     sensor: sensor_client::SensorShared,
     sensor_probe: sensor_install::Probe,
     sensor_op: Arc<Mutex<sensor_install::SensorOp>>,
+    cpu_supported: bool,
     sys_interval: Arc<std::sync::Mutex<u64>>,
     snap: sys::SysSnap,
     last_tick: Instant,
@@ -108,13 +113,24 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// Tray menu texts: settings, show/hide, check for update, quit.
+fn tray_texts() -> [&'static str; 4] {
+    [
+        t("Settings…", "Ρυθμίσεις…"),
+        t("Show / Hide", "Εμφάνιση / Απόκρυψη"),
+        t("Check for updates", "Έλεγχος για ενημέρωση"),
+        t("Quit", "Έξοδος"),
+    ]
+}
+
 fn build_tray() -> Option<Tray> {
     let menu = Menu::new();
-    let settings_item = MenuItem::new("Ρυθμίσεις…", true, None);
-    let toggle_item = MenuItem::new("Εμφάνιση / Απόκρυψη", true, None);
+    let [a, b, c, d] = tray_texts();
+    let settings_item = MenuItem::new(a, true, None);
+    let toggle_item = MenuItem::new(b, true, None);
     let taskmgr_item = MenuItem::new("Task Manager", true, None);
-    let update_item = MenuItem::new("Έλεγχος για ενημέρωση", true, None);
-    let quit_item = MenuItem::new("Έξοδος", true, None);
+    let update_item = MenuItem::new(c, true, None);
+    let quit_item = MenuItem::new(d, true, None);
     menu.append_items(&[
         &settings_item,
         &toggle_item,
@@ -140,6 +156,8 @@ fn build_tray() -> Option<Tray> {
         taskmgr_id: taskmgr_item.id().clone(),
         update_id: update_item.id().clone(),
         quit_id: quit_item.id().clone(),
+        items: [settings_item, toggle_item, update_item, quit_item],
+        lang: i18n::lang(),
     })
 }
 
@@ -160,6 +178,7 @@ impl App {
             .storage
             .and_then(|st| eframe::get_value(st, eframe::APP_KEY))
             .unwrap_or_default();
+        i18n::set(s.language);
         let mut net = NetMonitor::new();
         net.tick(&s.iface, s.history_secs);
 
@@ -203,6 +222,7 @@ impl App {
             sensor,
             sensor_probe: sensor_install::Probe::default(),
             sensor_op: Arc::new(Mutex::new(sensor_install::SensorOp::Idle)),
+            cpu_supported: vitalpane_proto::cpu::this_cpu_supported(),
             sys_interval,
             snap: sys::SysSnap::default(),
             show_settings: false,
@@ -301,6 +321,15 @@ impl App {
     }
 
     fn poll_tray(&mut self, ctx: &egui::Context) {
+        i18n::set(self.s.language);
+        if let Some(tray) = &mut self.tray {
+            if tray.lang != self.s.language {
+                tray.lang = self.s.language;
+                for (item, text) in tray.items.iter().zip(tray_texts()) {
+                    item.set_text(text);
+                }
+            }
+        }
         let Some(tray) = &self.tray else { return };
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             if ev.id == tray.settings_id {
@@ -406,10 +435,12 @@ impl App {
         if self.s.notify_monitors {
             for ev in events {
                 match ev {
-                    probe::MonEvent::Down { name, detail } => notify::toast(&format!("🔴 {name} είναι DOWN"), &detail),
+                    probe::MonEvent::Down { name, detail } => {
+                        notify::toast(&t("🔴 {name} is DOWN", "🔴 {name} είναι DOWN").replace("{name}", &name), &detail)
+                    }
                     probe::MonEvent::Up { name, ms } => notify::toast(
-                        &format!("🟢 {name} επανήλθε"),
-                        &ms.map(|m| format!("Απόκριση {m:.0} ms")).unwrap_or_default(),
+                        &t("🟢 {name} is back up", "🟢 {name} επανήλθε").replace("{name}", &name),
+                        &ms.map(|m| t("Response {ms} ms", "Απόκριση {ms} ms").replace("{ms}", &format!("{m:.0}"))).unwrap_or_default(),
                     ),
                 }
             }
@@ -432,8 +463,8 @@ impl App {
             if self.update_notified.as_deref() != Some(version.as_str()) {
                 self.update_notified = Some(version.clone());
                 notify::toast(
-                    &format!("Νέα έκδοση VitalPane {version}"),
-                    "Άνοιξε τις ρυθμίσεις → Ενημερώσεις για εγκατάσταση.",
+                    &t("New VitalPane version {v}", "Νέα έκδοση VitalPane {v}").replace("{v}", version),
+                    t("Open Settings → Updates to install it.", "Άνοιξε τις ρυθμίσεις → Ενημερώσεις για εγκατάσταση."),
                 );
             }
         }
@@ -445,13 +476,13 @@ impl App {
             if let Some(t) = self.snap.cpu_temp {
                 let lim = self.s.cpu_alert_c;
                 if self.cpu_alarm.update(t >= lim, t < lim - 5.0, cool) {
-                    notify::toast(&format!("🔥 CPU στους {t:.0}°C"), &format!("Πάνω από το όριο των {lim:.0}°C."));
+                    notify::toast(&format!("🔥 CPU {t:.0}°C"), &over_limit(lim));
                 }
             }
             if let Some(t) = self.snap.gpu.as_ref().and_then(|g| g.temp) {
                 let lim = self.s.gpu_alert_c;
                 if self.gpu_alarm.update(t >= lim, t < lim - 5.0, cool) {
-                    notify::toast(&format!("🔥 GPU στους {t:.0}°C"), &format!("Πάνω από το όριο των {lim:.0}°C."));
+                    notify::toast(&format!("🔥 GPU {t:.0}°C"), &over_limit(lim));
                 }
             }
         }
@@ -463,13 +494,24 @@ impl App {
             let fine = p.loss_pct < 10.0 && p.avg.is_some_and(|a| a < lim * 0.8);
             if self.ping_alarm.update(lost || high, fine, cool) {
                 if lost {
-                    notify::toast("📡 Πρόβλημα σύνδεσης", &format!("Απώλεια πακέτων {:.0}% προς {}", p.loss_pct, p.target));
+                    notify::toast(
+                        t("📡 Connection problem", "📡 Πρόβλημα σύνδεσης"),
+                        &t("{n}% packet loss to {target}", "Απώλεια πακέτων {n}% προς {target}").replace("{n}", &format!("{:.0}", p.loss_pct)).replace("{target}", &p.target),
+                    );
                 } else {
-                    notify::toast("📡 Υψηλό ping", &format!("Μέσος όρος {:.0} ms προς {}", p.avg.unwrap_or(0.0), p.target));
+                    notify::toast(
+                        t("📡 High ping", "📡 Υψηλό ping"),
+                        &t("Average {n} ms to {target}", "Μέσος όρος {n} ms προς {target}").replace("{n}", &format!("{:.0}", p.avg.unwrap_or(0.0))).replace("{target}", &p.target),
+                    );
                 }
             }
         }
     }
+}
+
+/// "Above the limit of N°C."
+fn over_limit(lim: f32) -> String {
+    t("Above the {n}°C limit.", "Πάνω από το όριο των {n}°C.").replace("{n}", &format!("{lim:.0}"))
 }
 
 impl eframe::App for App {
@@ -557,6 +599,7 @@ impl eframe::App for App {
                 let latest = self.sensor.lock().ok().and_then(|g| g.clone());
                 sensor_install::sensor_view(
                     !sensor_install::SENSOR_EXE.is_empty(),
+                    self.cpu_supported,
                     self.sensor_probe.pawnio,
                     self.sensor_probe.installed,
                     latest.as_ref().map(|(r, at)| (r, at.elapsed())),
@@ -579,7 +622,7 @@ impl eframe::App for App {
             ctx.show_viewport_immediate(
                 ViewportId::from_hash_of("vitalpane-settings"),
                 ViewportBuilder::default()
-                    .with_title("VitalPane · Ρυθμίσεις")
+                    .with_title(t("VitalPane · Settings", "VitalPane · Ρυθμίσεις"))
                     .with_inner_size([940.0, 680.0])
                     .with_min_inner_size([800.0, 520.0])
                     .with_taskbar(false)
@@ -615,7 +658,7 @@ impl eframe::App for App {
                         c.run_now = true;
                     }
                 }
-                ui::Action::TestToast => notify::toast("VitalPane", "Οι ειδοποιήσεις δουλεύουν."),
+                ui::Action::TestToast => notify::toast("VitalPane", t("Notifications work.", "Οι ειδοποιήσεις δουλεύουν.")),
                 ui::Action::CheckUpdate => {
                     self.last_update_check = Some(Instant::now());
                     self.update_notified = None;
@@ -628,11 +671,11 @@ impl eframe::App for App {
                 }
                 ui::Action::InstallSensor => {
                     self.sensor_probe.invalidate();
-                    sensor_install::launch_elevated("--install-sensor", self.sensor_op.clone());
+                    sensor_install::launch_elevated("--self-install", self.sensor_op.clone());
                 }
                 ui::Action::UninstallSensor => {
                     self.sensor_probe.invalidate();
-                    sensor_install::launch_elevated("--uninstall-sensor", self.sensor_op.clone());
+                    sensor_install::launch_elevated("--self-uninstall", self.sensor_op.clone());
                 }
                 ui::Action::OpenUrl(u) => platform::open_url(&u),
                 ui::Action::None => {}
@@ -659,12 +702,6 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
-    // Elevated helper modes (started through UAC by the settings page): no UI,
-    // and they must not close the running copy that started them.
-    let args: Vec<String> = std::env::args().collect();
-    if let Some(code) = sensor_install::run_elevated_mode(&args) {
-        std::process::exit(code);
-    }
     platform::close_other_instances();
     migrate::run();
     let size = egui::vec2(280.0, 200.0);

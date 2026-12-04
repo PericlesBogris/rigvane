@@ -1,2 +1,7 @@
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
+
+# Link the C runtime statically: the exes then run on PCs without the
+# Visual C++ Redistributable, and load no runtime DLL from their own folder.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

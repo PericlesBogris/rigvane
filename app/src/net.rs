@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use crate::i18n::t;
 use std::time::Instant;
 
 use sysinfo::Networks;
@@ -106,14 +107,14 @@ impl NetMonitor {
 
         self.active_label = match iface {
             Iface::Named(n) => n.clone(),
-            Iface::All => "Όλες οι κάρτες".into(),
+            Iface::All => t("All adapters", "Όλες οι κάρτες").into(),
             Iface::Auto => {
                 // Show the busiest physical adapter's name.
                 self.interfaces
                     .iter()
                     .find(|(n, _)| used.contains(n))
                     .map(|(n, _)| n.clone())
-                    .unwrap_or_else(|| "Αυτόματα".into())
+                    .unwrap_or_else(|| t("Automatic", "Αυτόματα").into())
             }
         };
 

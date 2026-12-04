@@ -4,7 +4,9 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
 
 use crate::SmnReader;
 
@@ -24,7 +26,7 @@ pub fn pawnio_dll_path() -> Option<PathBuf> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
-    let dir = from_registry.or_else(|| std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("PawnIO")))?;
+    let dir = from_registry.or_else(|| vitalpane_proto::program_files_dir().map(|p| p.join("PawnIO")))?;
     let dll = dir.join("PawnIOLib.dll");
     dll.is_file().then_some(dll)
 }
@@ -48,16 +50,18 @@ fn wide(p: &Path) -> Vec<u16> {
 impl PawnIo {
     pub fn open(dll: &Path, module: &[u8]) -> Result<Self, String> {
         unsafe {
-            let lib = LoadLibraryExW(wide(dll).as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH);
+            // Its dependencies only from its own folder and System32.
+            let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
+            let lib = LoadLibraryExW(wide(dll).as_ptr(), std::ptr::null_mut(), flags);
             if lib.is_null() {
-                return Err(format!("δεν φορτώθηκε το {}", dll.display()));
+                return Err(format!("could not load {}", dll.display()));
             }
             let get = |name: &[u8]| GetProcAddress(lib, name.as_ptr());
             let (Some(open), Some(load), Some(exec), Some(close)) =
                 (get(b"pawnio_open\0"), get(b"pawnio_load\0"), get(b"pawnio_execute\0"), get(b"pawnio_close\0"))
             else {
                 FreeLibrary(lib);
-                return Err("το PawnIOLib.dll δεν έχει τις αναμενόμενες συναρτήσεις".into());
+                return Err("PawnIOLib.dll lacks the expected functions".into());
             };
             let open: OpenFn = std::mem::transmute(open);
             let load: LoadFn = std::mem::transmute(load);
@@ -93,7 +97,7 @@ impl SmnReader for PawnIo {
             return Err(format!("ioctl_read_smn 0x{hr:08X}"));
         }
         if n < 1 {
-            return Err("ioctl_read_smn: καμία τιμή".into());
+            return Err("ioctl_read_smn: no value".into());
         }
         Ok(out[0] as u32)
     }

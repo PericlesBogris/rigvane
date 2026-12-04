@@ -1,14 +1,19 @@
 //! VitalPane Sensor. Without arguments it runs as the Windows service.
+//!   --self-install    copy itself and the PawnIO module to Program Files\VitalPane,
+//!                     then register and start the service from there (elevated)
+//!   --self-uninstall  stop and remove the service, delete our files (elevated)
 //!   --install     register and start the service (only from Program Files\VitalPane)
 //!   --stop        stop the service
 //!   --uninstall   stop and remove the service
 //!   --console [--module <path>]   print readings (run as administrator)
-//! Exit codes: 0 ok, 1 error, 5 not in a trusted location.
+//! Exit codes: 0 ok, 1 error, 2 files could not be written, 3 service removed
+//! but files left, 5 not in a trusted location.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use vitalpane_sensor::engine::Engine;
+use vitalpane_sensor::files::{remove_install_files, write_replace, MODULE_BIN, MODULE_FILE, SENSOR_FILE};
 use vitalpane_sensor::service;
 
 fn arg_value(args: &[String], name: &str) -> Option<String> {
@@ -25,7 +30,63 @@ fn report(r: Result<(), String>) -> ! {
     }
 }
 
+/// Load DLLs only from System32 and from folders named explicitly.
+fn restrict_dll_search() {
+    use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
+fn install_dir() -> Option<PathBuf> {
+    vitalpane_proto::program_files_dir().map(|p| p.join(vitalpane_sensor::INSTALL_DIR))
+}
+
+/// Run `exe arg` without a window; its exit code.
+fn run(exe: &Path, arg: &str) -> i32 {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new(exe).arg(arg).creation_flags(CREATE_NO_WINDOW).status().ok().and_then(|s| s.code()).unwrap_or(1)
+}
+
+fn self_install() -> i32 {
+    let (Some(dir), Ok(me)) = (install_dir(), std::env::current_exe()) else { return 2 };
+    let Ok(bytes) = std::fs::read(&me) else { return 2 };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return 2;
+    }
+    let target = dir.join(SENSOR_FILE);
+    let had_old = target.exists();
+    if let Err(e) = service::stop() {
+        eprintln!("VitalPane Sensor: {e}");
+    }
+    if write_replace(&target, &bytes).is_err() || write_replace(&dir.join(MODULE_FILE), MODULE_BIN).is_err() {
+        // Bring the previous version back up rather than leave it stopped.
+        if had_old {
+            run(&target, "--install");
+        }
+        return 2;
+    }
+    run(&target, "--install")
+}
+
+fn self_uninstall() -> i32 {
+    // Works through the service manager, so also when the exe was deleted by hand.
+    if let Err(e) = service::uninstall() {
+        eprintln!("VitalPane Sensor: {e}");
+        return 1;
+    }
+    let Some(dir) = install_dir() else { return 3 };
+    // The service process may need a moment to exit and release its exe.
+    for _ in 0..10 {
+        if remove_install_files(&dir).is_ok() {
+            return 0;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    3
+}
+
 fn main() {
+    restrict_dll_search();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
 
@@ -36,6 +97,12 @@ fn main() {
             print!("{}", vitalpane_proto::encode(&engine.tick()));
             std::thread::sleep(Duration::from_secs(2));
         }
+    }
+    if has("--self-install") {
+        std::process::exit(self_install());
+    }
+    if has("--self-uninstall") {
+        std::process::exit(self_uninstall());
     }
     if has("--install") {
         let exe = std::env::current_exe().unwrap_or_default();

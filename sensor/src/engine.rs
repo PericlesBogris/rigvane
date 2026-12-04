@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use vitalpane_proto::{tdie_offset, Reading, Status};
 
-use crate::cpu::cpu_identity;
+use vitalpane_proto::cpu::cpu_identity;
 use crate::pawnio::{pawnio_dll_path, PawnIo};
 use crate::pci_mutex::PciMutex;
 use crate::{decode_family_model, held_reading, is_supported, sample, Sample, SmnReader};
@@ -50,7 +50,7 @@ impl Engine {
         self.last_try = Some(Instant::now());
         let Some(dll) = pawnio_dll_path() else {
             self.no_backend = Status::NoPawnio;
-            self.detail = "Το PawnIO δεν είναι εγκατεστημένο.".into();
+            self.detail = "PawnIO is not installed.".into();
             return;
         };
         let module = match std::fs::read(&self.module) {
@@ -62,7 +62,11 @@ impl Engine {
             }
         };
         match PawnIo::open(&dll, &module) {
-            Ok(io) => self.io = Some(io),
+            Ok(io) => {
+                self.io = Some(io);
+                self.no_backend = Status::NoPawnio;
+                self.detail.clear();
+            }
             Err(e) => {
                 // PawnIO is installed but could not be used (e.g. not elevated).
                 self.no_backend = Status::Error;
@@ -75,7 +79,11 @@ impl Engine {
     pub fn tick(&mut self) -> Reading {
         let version = env!("CARGO_PKG_VERSION").to_string();
         if !self.supported {
-            return Reading { version, status: Status::Unsupported, cpu_c: None, detail: "Ο επεξεργαστής δεν υποστηρίζεται.".into() };
+            return Reading { version, status: Status::Unsupported, cpu_c: None, detail: "This CPU is not supported.".into() };
+        }
+        if self.lock.is_none() {
+            // Another tool may have created it with rights we lack; try again each tick.
+            self.lock = PciMutex::new();
         }
         if self.lock.is_none() {
             return Reading { version, status: Status::Error, cpu_c: None, detail: "Global\\Access_PCI".into() };
@@ -96,6 +104,9 @@ impl Engine {
         if r.status == Status::Error && self.io.is_some() {
             self.io = None;
             self.last_try = Some(Instant::now());
+            // Until the retry, report this error, not "PawnIO missing".
+            self.no_backend = Status::Error;
+            self.detail = r.detail.clone();
         }
         self.last = Some((r.clone(), Instant::now()));
         r
