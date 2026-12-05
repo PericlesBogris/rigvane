@@ -25,13 +25,19 @@ pub(crate) fn agent() -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
         .user_agent("VitalPane-updater")
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .build(),
-        )
+        .tls_config(tls_config())
         .build()
         .into()
+}
+
+/// Windows' own TLS with Windows' own certificate store, like a browser on this
+/// PC. (ureq's default is a built-in list of roots, which rejects sites whose
+/// chain ends in a root that list lacks, although Windows trusts them.)
+pub(crate) fn tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build()
 }
 
 fn parse_ver(v: &str) -> Vec<u32> {

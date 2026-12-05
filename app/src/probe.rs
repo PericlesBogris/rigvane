@@ -242,23 +242,23 @@ fn short_err(e: &str) -> String {
     }
 }
 
+fn monitor_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 VitalPane")
+        .tls_config(crate::update::tls_config())
+        .build()
+        .into()
+}
+
 pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
     let out = Arc::new(Mutex::new(MonShared::default()));
     let shared = out.clone();
     std::thread::Builder::new()
         .name("vitalpane-monitors".into())
         .spawn(move || {
-            let agent: ureq::Agent = ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(10)))
-                .http_status_as_error(false)
-                .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 VitalPane")
-                .tls_config(
-                    ureq::tls::TlsConfig::builder()
-                        .provider(ureq::tls::TlsProvider::NativeTls)
-                        .build(),
-                )
-                .build()
-                .into();
+            let agent = monitor_agent();
             let mut memory: HashMap<String, MonState> = HashMap::new();
             let mut last: Option<Instant> = None;
             loop {
@@ -356,4 +356,18 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
         })
         .ok();
     out
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    /// Needs the internet: `cargo test -p vitalpane live_site -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_site() {
+        let target = std::env::var("VP_SITE").unwrap_or_else(|_| "https://github.com".into());
+        let r = check(&target, &monitor_agent());
+        println!("{target}: {r:?}");
+        assert!(r.0, "{r:?}");
+    }
 }
