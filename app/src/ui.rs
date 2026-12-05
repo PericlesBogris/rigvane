@@ -93,6 +93,11 @@ impl Page {
         Page::Shortcuts,
         Page::Updates,
     ];
+    /// A page by its name on the command line (demo mode), any case.
+    pub fn from_name(name: &str) -> Option<Page> {
+        let names = ["appearance", "position", "metrics", "network", "servers", "alerts", "history", "shortcuts", "updates"];
+        names.iter().position(|n| n.eq_ignore_ascii_case(name)).map(|i| Page::ALL[i])
+    }
     fn title(self) -> &'static str {
         match self {
             Page::Appearance => t("Appearance", "Εμφάνιση"),

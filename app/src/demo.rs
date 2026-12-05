@@ -1,4 +1,4 @@
-//! `VitalPane.exe --demo <style> <theme> [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--history]`: a second,
+//! `VitalPane.exe --demo <style> <theme> [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--page appearance|metrics|history|…]`: a second,
 //! throw-away instance with sample servers, used for screenshots. It does not
 //! close the running VitalPane, touch its settings or autostart, or show a tray icon.
 
@@ -17,8 +17,8 @@ pub struct Demo {
     pub scale: f32,
     /// A popup to keep open, as if the pointer rested on that item.
     pub hover: Option<Hover>,
-    /// Open the settings window on the History page.
-    pub history: bool,
+    /// Open the settings window on this page.
+    pub page: Option<crate::ui::Page>,
 }
 
 /// `Some` when the arguments ask for demo mode. Names are matched
@@ -47,7 +47,8 @@ pub fn parse(args: &[String]) -> Option<Demo> {
         "servers" => Some(Hover::Servers),
         _ => None,
     });
-    Some(Demo { style, theme, pos, scale, hover, history: args.iter().any(|a| a == "--history") })
+    let page = value("--page").and_then(|v| crate::ui::Page::from_name(v));
+    Some(Demo { style, theme, pos, scale, hover, page })
 }
 
 pub fn settings(d: Demo) -> Settings {
@@ -98,9 +99,10 @@ mod tests {
         assert_eq!((d.style, d.theme, d.scale), (Style::Card, Theme::Glass, 1.0));
     }
     #[test]
-    fn reads_history_flag() {
-        assert!(parse(&args(&["x", "--demo", "card", "glass", "--history"])).unwrap().history);
-        assert!(!parse(&args(&["x", "--demo"])).unwrap().history);
+    fn reads_the_settings_page_to_open() {
+        assert_eq!(parse(&args(&["x", "--demo", "card", "glass", "--page", "History"])).unwrap().page, Some(crate::ui::Page::History));
+        assert_eq!(parse(&args(&["x", "--demo", "--page", "nowhere"])).unwrap().page, None);
+        assert_eq!(parse(&args(&["x", "--demo"])).unwrap().page, None);
     }
     #[test]
     fn reads_hover() {

@@ -71,6 +71,9 @@ Shortcuts: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> shows or hides the widget
 1. Get **`VitalPane.exe`** from the [latest release](https://github.com/PericlesBogris/vitalpane/releases/latest).
 2. Run it. It appears in the bottom-right corner and in the tray.
 
+On a Windows on ARM PC (Snapdragon), take **`VitalPane-arm64.exe`** instead. It is the
+same app built natively; it has no CPU temperature sensor, because the sensor reads x86 CPUs.
+
 Each release lists the file's **SHA-256**. Check it with `Get-FileHash .\VitalPane.exe` in PowerShell.
 
 The exe is not code-signed yet, so Windows SmartScreen may say it comes from an
@@ -131,7 +134,7 @@ A plain `cargo build -p vitalpane` also works, but that exe cannot install the s
 Tests: `cargo test --workspace`
 
 Releases: push a tag `vX.Y.Z` matching `version` in `Cargo.toml`. GitHub Actions
-builds `VitalPane.exe` and attaches it, with its SHA-256, to the release.
+builds `VitalPane.exe` and `VitalPane-arm64.exe` and attaches them, with their SHA-256, to the release.
 
 ## Contributing
 

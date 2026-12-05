@@ -252,7 +252,7 @@ impl App {
             cpu_supported: cpu_supported(),
             sys_interval,
             snap: sys::SysSnap::default(),
-            show_settings: demo.is_some_and(|d| d.history),
+            show_settings: demo.is_some_and(|d| d.page.is_some()),
             applied: None,
             net,
             last_tick: Instant::now(),
@@ -267,7 +267,7 @@ impl App {
             last_dock_check: Instant::now() - Duration::from_secs(1),
             quitting: false,
             focus_settings: false,
-            page: if demo.is_some_and(|d| d.history) { ui::Page::History } else { ui::Page::default() },
+            page: demo.and_then(|d| d.page).unwrap_or_default(),
             s,
         }
     }

@@ -1,5 +1,9 @@
 # Builds VitalPane.exe with VitalPane Sensor embedded.
 # Output: dist\VitalPane.exe (and builds\VitalPane-v<version>.exe outside CI).
+# -Arm64 also builds dist\VitalPane-arm64.exe for Windows on ARM. It has no sensor:
+# the sensor reads x86 CPUs. Needs `rustup target add aarch64-pc-windows-msvc`
+# and the MSVC ARM64 build tools.
+param([switch]$Arm64)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
@@ -22,3 +26,10 @@ if (-not $env:CI) {
     Write-Host "builds\VitalPane-v$version.exe"
 }
 Write-Host 'dist\VitalPane.exe'
+
+if ($Arm64) {
+    cargo build --release --locked -p vitalpane --target aarch64-pc-windows-msvc
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Copy-Item 'target\aarch64-pc-windows-msvc\release\VitalPane.exe' 'dist\VitalPane-arm64.exe' -Force
+    Write-Host 'dist\VitalPane-arm64.exe'
+}

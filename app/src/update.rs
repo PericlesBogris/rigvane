@@ -46,8 +46,11 @@ pub fn newer(remote: &str, local: &str) -> bool {
     parse_ver(remote) > parse_ver(local)
 }
 
-/// Name of the release asset the updater installs.
+/// Name of the release asset the updater installs: the build for this PC's kind of CPU.
+#[cfg(not(target_arch = "aarch64"))]
 pub const ASSET: &str = "VitalPane.exe";
+#[cfg(target_arch = "aarch64")]
+pub const ASSET: &str = "VitalPane-arm64.exe";
 
 /// API URL of the release asset named exactly [`ASSET`].
 pub fn pick_asset(release: &serde_json::Value) -> Option<String> {

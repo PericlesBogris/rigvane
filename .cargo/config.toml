@@ -5,3 +5,6 @@ linker = "x86_64-w64-mingw32-gcc"
 # Visual C++ Redistributable, and load no runtime DLL from their own folder.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
