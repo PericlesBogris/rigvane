@@ -15,8 +15,23 @@ Questions and ideas that are not bugs fit best in [Discussions](https://github.c
 ## Good first contributions
 
 Look for issues labelled [`good first issue`](https://github.com/PericlesBogris/vitalpane/labels/good%20first%20issue).
-Translations are a great start: every interface text is written in place as
-`t("English", "Ελληνικά")`, see `app/src/i18n.rs`.
+Translations are a great start. Every interface text is written in place as
+`t("English", "Ελληνικά")`; every other language has a table in `app/src/locales/`
+with one line per text: `("English text", "translation")`.
+
+- **Improve a translation:** edit the line in `app/src/locales/<code>.rs`. The
+  current tables were written with the help of AI, so corrections from native
+  speakers are very welcome.
+- **Add a language:** copy `de.rs` to `<code>.rs`, translate the second string of
+  each line, add the module to `locales/mod.rs` and the language to `Lang` in
+  `app/src/i18n.rs` (its name, code, Windows language ID and table).
+- **Add a new text to the app:** add its line to every table. If you do not speak a
+  language, copy the English for now.
+
+`cargo test -p vitalpane every_table_matches_the_app` lists any text a table is
+missing, any line whose English no longer exists in the code, and any `{placeholder}`
+that a translation lost. To see the app in a language:
+`cargo run -p vitalpane -- --demo card glass --lang de --page appearance`.
 
 ## Building
 
@@ -30,7 +45,7 @@ cargo test --workspace     # all tests
 `cargo run -p vitalpane` starts the widget without the embedded sensor, which is
 enough for most UI work.
 
-For screenshots, `cargo run -p vitalpane -- --demo <style> <theme> [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--page history]`
+For screenshots, `cargo run -p vitalpane -- --demo <style> <theme> [--lang de] [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--page history]`
 starts an extra copy with sample servers and its own throw-away settings. It leaves your
 running VitalPane, its settings and its autostart alone. The README images were made this way.
 

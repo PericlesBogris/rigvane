@@ -67,6 +67,17 @@ pub fn system_light() -> bool {
     false
 }
 
+/// The Windows display language (a LANGID such as 0x0407 for German).
+#[cfg(windows)]
+pub fn ui_langid() -> u16 {
+    unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() }
+}
+
+#[cfg(not(windows))]
+pub fn ui_langid() -> u16 {
+    0x0409
+}
+
 /// If NetPulse started with Windows, make VitalPane start instead: write the
 /// new entry first, then remove the old one.
 #[cfg(windows)]

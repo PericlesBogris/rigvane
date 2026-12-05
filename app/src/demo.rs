@@ -1,4 +1,4 @@
-//! `VitalPane.exe --demo <style> <theme> [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--page appearance|metrics|history|…]`: a second,
+//! `VitalPane.exe --demo <style> <theme> [--lang de] [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--page appearance|metrics|history|…]`: a second,
 //! throw-away instance with sample servers, used for screenshots. It does not
 //! close the running VitalPane, touch its settings or autostart, or show a tray icon.
 
@@ -19,6 +19,8 @@ pub struct Demo {
     pub hover: Option<Hover>,
     /// Open the settings window on this page.
     pub page: Option<crate::ui::Page>,
+    /// Interface language, by its two-letter code (`--lang de`).
+    pub lang: crate::i18n::Lang,
 }
 
 /// `Some` when the arguments ask for demo mode. Names are matched
@@ -48,7 +50,8 @@ pub fn parse(args: &[String]) -> Option<Demo> {
         _ => None,
     });
     let page = value("--page").and_then(|v| crate::ui::Page::from_name(v));
-    Some(Demo { style, theme, pos, scale, hover, page })
+    let lang = value("--lang").and_then(|v| crate::i18n::Lang::from_code(v)).unwrap_or_default();
+    Some(Demo { style, theme, pos, scale, hover, page, lang })
 }
 
 pub fn settings(d: Demo) -> Settings {
@@ -56,6 +59,7 @@ pub fn settings(d: Demo) -> Settings {
     Settings {
         style: d.style,
         theme: d.theme,
+        language: d.lang,
         anchor: if d.pos.is_some() { Anchor::Custom } else { Anchor::Center },
         custom_pos: d.pos,
         scale: d.scale,
@@ -103,6 +107,12 @@ mod tests {
         assert_eq!(parse(&args(&["x", "--demo", "card", "glass", "--page", "History"])).unwrap().page, Some(crate::ui::Page::History));
         assert_eq!(parse(&args(&["x", "--demo", "--page", "nowhere"])).unwrap().page, None);
         assert_eq!(parse(&args(&["x", "--demo"])).unwrap().page, None);
+    }
+    #[test]
+    fn reads_the_language() {
+        let d = parse(&args(&["x", "--demo", "card", "glass", "--lang", "DE"])).unwrap();
+        assert_eq!((d.lang, settings(d).language), (crate::i18n::Lang::De, crate::i18n::Lang::De));
+        assert_eq!(parse(&args(&["x", "--demo", "--lang", "xx"])).unwrap().lang, crate::i18n::Lang::En);
     }
     #[test]
     fn reads_hover() {

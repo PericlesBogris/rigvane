@@ -61,7 +61,7 @@ whether your servers are up. Right on your desktop, from a single native exe.
 | **Looks** | Styles: Minimal, Compact, Card, Strip. Themes: Glass, Midnight, Neon, Forge, Mono, Light, or Auto to follow Windows. Your own graph colours and your own order of the items |
 | **Placement** | 9 preset positions (taskbar aware) or drag it anywhere |
 | **Control** | Opacity, size, corners, always on top, click-through, start with Windows, global shortcuts |
-| **Languages** | English and Greek |
+| **Languages** | English, Deutsch, Ελληνικά, Español, Français, Italiano, Polski, Português (Brasil), Русский, Türkçe, Українська. A first start follows the Windows display language |
 | **Updates** | Checks GitHub Releases and updates itself from inside the app |
 
 Right-click or double-click the widget to open the settings.
@@ -176,7 +176,7 @@ Third-party components:
 Κατέβασε το `VitalPane.exe` από τα [Releases](https://github.com/PericlesBogris/vitalpane/releases/latest).
 Αν τα Windows εμφανίσουν προειδοποίηση SmartScreen, πάτησε «Περισσότερες πληροφορίες → Εκτέλεση».
 
-Η γλώσσα αλλάζει από Settings → Appearance → Language → Ελληνικά.
+Αν τα Windows είναι στα ελληνικά, το VitalPane ξεκινά στα ελληνικά. Αλλιώς η γλώσσα αλλάζει από Settings → Appearance → Language → Ελληνικά.
 
 Για θερμοκρασία CPU (AMD Ryzen, Intel Core): Ρυθμίσεις → «Τι δείχνει» → «Ενεργοποίηση θερμοκρασίας CPU».
 Αν λείπει ο driver [PawnIO](https://pawnio.eu), το VitalPane τον κατεβάζει από το GitHub

@@ -201,7 +201,11 @@ impl App {
 
         let s: Settings = match demo {
             Some(d) => demo::settings(d),
-            None => cc.storage.and_then(|st| eframe::get_value(st, eframe::APP_KEY)).unwrap_or_default(),
+            // A first start speaks the Windows display language when there is a table for it.
+            None => cc.storage.and_then(|st| eframe::get_value(st, eframe::APP_KEY)).unwrap_or_else(|| Settings {
+                language: i18n::Lang::from_windows(platform::ui_langid()),
+                ..Settings::default()
+            }),
         };
         i18n::set(s.language);
         let mut net = NetMonitor::new();
