@@ -146,6 +146,8 @@ pub enum Action {
     ToTray,
     RunChecks,
     TestToast,
+    TestRemote,
+    FindTelegramChat,
     CheckUpdate,
     InstallUpdate,
     InstallSensor,
@@ -165,6 +167,8 @@ pub struct Live<'a> {
     pub sensor: &'a crate::sensor_install::SensorView,
     pub sensor_op: &'a crate::sensor_install::SensorOp,
     pub autostart_error: Option<&'a str>,
+    /// Outcome of the last "Send test" or "Find chat ID".
+    pub remote_status: Option<Result<String, String>>,
 }
 
 impl Live<'_> {
@@ -1037,6 +1041,59 @@ fn page_network(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
     });
 }
 
+/// Last-day uptime, average reply time, certificate days and a small graph of recent checks.
+fn server_history(ui: &mut Ui, st: &MonState) {
+    let now = std::time::Instant::now();
+    let day = crate::uptime::KEEP;
+    let mut parts = Vec::new();
+    if let Some(p) = st.log.uptime(now, day) {
+        parts.push((format!("{} {}", t("24 h", "24 ώρες"), crate::uptime::pct_text(p)), match crate::uptime::grade(p) {
+            crate::uptime::Grade::Good => GOOD,
+            crate::uptime::Grade::Warn => WARN,
+            crate::uptime::Grade::Bad => BAD,
+        }));
+    }
+    if let Some(ms) = st.log.avg_ms(now, day) {
+        parts.push((format!("{} {ms:.0} ms", t("avg", "μ.ό.")), SUB));
+    }
+    match &st.ssl {
+        Some(Ok(d)) if *d < 0 => parts.push((t("certificate expired", "το πιστοποιητικό έληξε").to_string(), BAD)),
+        Some(Ok(d)) => parts.push((
+            format!("SSL {d} {}", if *d == 1 { t("day", "ημέρα") } else { t("days", "ημέρες") }),
+            if *d < crate::probe::SSL_WARN_DAYS { WARN } else { SUB },
+        )),
+        Some(Err(_)) | None => {}
+    }
+    for (i, (text, color)) in parts.iter().enumerate() {
+        if i > 0 {
+            ui.label(RichText::new("·").font(regular(11.0)).color(SUB));
+        }
+        ui.label(RichText::new(text).font(regular(11.0)).color(*color));
+    }
+
+    // One bar per check, newest on the right: height = reply time, red = failed.
+    const BARS: usize = 60;
+    let checks: Vec<_> = st.log.recent(now, day).collect();
+    let checks = &checks[checks.len().saturating_sub(BARS)..];
+    let w = 3.0;
+    let h = 16.0;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let (r, resp) = ui.allocate_exact_size(vec2(BARS as f32 * w, h), Sense::hover());
+        let top = checks.iter().filter_map(|c| c.ms).fold(1.0f32, f32::max);
+        let x0 = r.right() - checks.len() as f32 * w;
+        for (i, c) in checks.iter().enumerate() {
+            let x = x0 + i as f32 * w;
+            let (bh, color) = match (c.ok, c.ms) {
+                (false, _) => (h, BAD),
+                (true, Some(ms)) => ((ms / top * h).max(2.0), GOOD.gamma_multiply(0.8)),
+                (true, None) => (h * 0.5, GOOD.gamma_multiply(0.8)),
+            };
+            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(x, r.bottom() - bh), egui::pos2(x + w - 1.0, r.bottom())), 0.5, color);
+        }
+        resp.on_hover_text(t("Recent checks: height is the reply time, red is a failed check.", "Πρόσφατοι έλεγχοι: το ύψος είναι ο χρόνος απόκρισης, κόκκινο είναι αποτυχία."));
+    });
+}
+
 fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
     ui.horizontal(|ui| {
         if icon_button(ui, ic::ADD, t("Add", "Προσθήκη"), true).clicked() {
@@ -1099,6 +1156,12 @@ fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
                     );
                 });
                 if let Some(st) = st {
+                    if st.log.len() > 0 {
+                        ui.horizontal(|ui| {
+                            ui.add_space(24.0);
+                            server_history(ui, st);
+                        });
+                    }
                     if !st.detail.is_empty() {
                         ui.horizontal(|ui| {
                             ui.add_space(24.0);
@@ -1172,6 +1235,66 @@ fn page_alerts(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) 
             slider_f32(ui, &mut s.ping_alert_ms, 50.0..=500.0, |v| format!("{v:.0} ms"));
         });
     });
+
+    group(ui, t("On your phone", "Στο κινητό σου"));
+    note(
+        ui,
+        ic::INFO,
+        ACCENT,
+        t(
+            "Get the same notifications on Telegram, Discord or any service that takes a webhook (ntfy, Slack, Home Assistant…). Fill in only the ones you use. Tokens and addresses are stored encrypted for your Windows account.",
+            "Λάβε τις ίδιες ειδοποιήσεις στο Telegram, στο Discord ή σε όποια υπηρεσία δέχεται webhook (ntfy, Slack, Home Assistant…). Συμπλήρωσε μόνο όσα χρησιμοποιείς. Τα tokens και οι διευθύνσεις αποθηκεύονται κρυπτογραφημένα για τον λογαριασμό σου στα Windows.",
+        ),
+    );
+    row(
+        ui,
+        t("Telegram bot token", "Token του Telegram bot"),
+        Some(t("Create a bot with @BotFather in Telegram and paste the token it gives you.", "Φτιάξε bot με τον @BotFather στο Telegram και επικόλλησε το token που σου δίνει.")),
+        |ui| {
+            ui.add(TextEdit::singleline(&mut s.remote.telegram_token.0).password(true).desired_width(280.0).margin(vec2(8.0, 6.0)).hint_text("123456789:AA…"));
+        },
+    );
+    row(
+        ui,
+        t("Telegram chat ID", "Chat ID στο Telegram"),
+        Some(t("Send any message to your bot, then press \"Find\".", "Στείλε οποιοδήποτε μήνυμα στο bot σου και πάτα «Εύρεση».")),
+        |ui| {
+            if ui.add_enabled(s.remote.telegram_token.is_set(), egui::Button::new(t("Find", "Εύρεση"))).clicked() {
+                *action = Action::FindTelegramChat;
+            }
+            ui.add(TextEdit::singleline(&mut s.remote.telegram_chat).desired_width(180.0).margin(vec2(8.0, 6.0)));
+        },
+    );
+    row(ui, t("Discord webhook", "Discord webhook"), Some(t("Channel settings → Integrations → Webhooks → Copy URL.", "Ρυθμίσεις καναλιού → Integrations → Webhooks → Copy URL.")), |ui| {
+        ui.add(TextEdit::singleline(&mut s.remote.discord.0).password(true).desired_width(280.0).margin(vec2(8.0, 6.0)).hint_text("https://discord.com/api/webhooks/…"));
+    });
+    row(
+        ui,
+        "Webhook",
+        Some(t("Any address that accepts a JSON POST: {source, event, title, message, time}.", "Όποια διεύθυνση δέχεται JSON POST: {source, event, title, message, time}.")),
+        |ui| {
+            ui.add(TextEdit::singleline(&mut s.remote.webhook.0).password(true).desired_width(280.0).margin(vec2(8.0, 6.0)).hint_text("https://…"));
+        },
+    );
+    row(ui, t("Sites going down or coming back", "Sites που πέφτουν ή επανέρχονται"), None, |ui| {
+        toggle(ui, &mut s.remote_servers);
+    });
+    row(ui, t("Certificates about to expire", "Πιστοποιητικά που λήγουν"), Some(t("When a site's TLS certificate has less than 14 days left; once a day.", "Όταν το πιστοποιητικό TLS ενός site έχει λιγότερο από 14 ημέρες· μία φορά τη μέρα.")), |ui| {
+        toggle(ui, &mut s.remote_ssl);
+    });
+    row(ui, t("Temperature and ping alerts", "Ειδοποιήσεις θερμοκρασίας και ping"), None, |ui| {
+        toggle(ui, &mut s.remote_alerts);
+    });
+    row(ui, t("Test the channels", "Δοκιμή καναλιών"), None, |ui| {
+        if ui.add_enabled(s.remote.any(), egui::Button::new(t("Send test", "Αποστολή δοκιμής"))).clicked() {
+            *action = Action::TestRemote;
+        }
+    });
+    match &live.remote_status {
+        Some(Ok(m)) => note(ui, ic::INFO, GOOD, m),
+        Some(Err(e)) => note(ui, ic::WARNING, BAD, e),
+        None => {}
+    }
 
     group(ui, t("Test", "Δοκιμή"));
     row(
@@ -1381,7 +1504,7 @@ fn page_updates(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if let update::Status::Available { asset_api: Some(_), version, .. } = live.update {
-                if icon_button(ui, ic::DOWNLOAD, &format!("{} {version}", t("Install", "Εγκατάσταση")), true).clicked() {
+                if update::this_manager().is_none() && icon_button(ui, ic::DOWNLOAD, &format!("{} {version}", t("Install", "Εγκατάσταση")), true).clicked() {
                     *action = Action::InstallUpdate;
                 }
             }
@@ -1397,6 +1520,15 @@ fn page_updates(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
             }
         });
     });
+    if let (Some(m), update::Status::Available { .. }) = (update::this_manager(), &live.update) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            note(ui, ic::INFO, ACCENT, &format!("{} {}", t("Installed with a package manager. Update it with:", "Εγκαταστάθηκε με διαχειριστή πακέτων. Ενημέρωσέ το με:"), m.command()));
+            if ui.button(t("Copy", "Αντιγραφή")).clicked() {
+                ui.ctx().copy_text(m.command().to_string());
+            }
+        });
+    }
     ui.add_space(4.0);
     row(ui, t("Automatic check", "Αυτόματος έλεγχος"), Some(t("At startup and every 6 hours.", "Κατά την εκκίνηση και κάθε 6 ώρες.")), |ui| {
         toggle(ui, &mut s.check_updates);

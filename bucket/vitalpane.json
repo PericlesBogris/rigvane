@@ -1,0 +1,41 @@
+{
+  "version": "1.2.0",
+  "description": "Network speed, CPU, GPU, RAM, temperatures, ping and server status in a small desktop widget",
+  "homepage": "https://github.com/PericlesBogris/vitalpane",
+  "license": "MIT",
+  "notes": "VitalPane updates through Scoop: run 'scoop update vitalpane'. Your settings stay in your AppData folder when you update or uninstall.",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/PericlesBogris/vitalpane/releases/download/v1.2.0/VitalPane.exe",
+      "hash": "f365f42b5c32973e7548c5b933889c57d8eaeced442699e708231a585ac1ce42"
+    },
+    "arm64": {
+      "url": "https://github.com/PericlesBogris/vitalpane/releases/download/v1.2.0/VitalPane-arm64.exe#/VitalPane.exe",
+      "hash": "277001e4d6dc290ac4cccebd29f616f2e6de10921ffebb2a00309d9a297e5a7c"
+    }
+  },
+  "bin": "VitalPane.exe",
+  "shortcuts": [
+    [
+      "VitalPane.exe",
+      "VitalPane"
+    ]
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/PericlesBogris/vitalpane/releases/download/v$version/VitalPane.exe",
+        "hash": {
+          "url": "$url.sha256"
+        }
+      },
+      "arm64": {
+        "url": "https://github.com/PericlesBogris/vitalpane/releases/download/v$version/VitalPane-arm64.exe#/VitalPane.exe",
+        "hash": {
+          "url": "https://github.com/PericlesBogris/vitalpane/releases/download/v$version/VitalPane-arm64.exe.sha256"
+        }
+      }
+    }
+  }
+}

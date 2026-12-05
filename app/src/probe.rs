@@ -156,12 +156,56 @@ pub struct MonState {
     pub ms: Option<f32>,
     pub detail: String,
     pub fails: u32,
+    /// Every check of the last day. Shared, so the copies the UI takes several
+    /// times a second cost a pointer, not the whole day.
+    pub log: Arc<crate::uptime::Log>,
+    /// Days until the TLS certificate expires (https targets), or why it could not be read.
+    pub ssl: Option<Result<i64, String>>,
+    ssl_checked: Option<Instant>,
+    ssl_warned: Option<Instant>,
+}
+
+impl MonState {
+    fn new(m: &MonitorCfg, detail: &str) -> Self {
+        Self {
+            name: m.name.clone(),
+            target: m.target.clone(),
+            kind: kind_of(&m.target),
+            up: None,
+            ms: None,
+            detail: detail.into(),
+            fails: 0,
+            log: Default::default(),
+            ssl: None,
+            ssl_checked: None,
+            ssl_warned: None,
+        }
+    }
+}
+
+/// Days before expiry from which a certificate is reported.
+pub const SSL_WARN_DAYS: i64 = 14;
+const SSL_EVERY: Duration = Duration::from_secs(6 * 3600);
+const SSL_RETRY: Duration = Duration::from_secs(30 * 60);
+const SSL_REMIND: Duration = Duration::from_secs(24 * 3600);
+
+/// Whether the certificate should be read again now.
+fn ssl_due(checked: Option<Instant>, last: &Option<Result<i64, String>>, now: Instant) -> bool {
+    let wait = if matches!(last, Some(Ok(_))) { SSL_EVERY } else { SSL_RETRY };
+    checked.is_none_or(|c| now.saturating_duration_since(c) >= wait)
+}
+
+/// Whether to notify about an expiring certificate: at most once a day.
+fn ssl_warn_due(days: i64, warned: Option<Instant>, now: Instant) -> bool {
+    days < SSL_WARN_DAYS && warned.is_none_or(|w| now.saturating_duration_since(w) >= SSL_REMIND)
 }
 
 #[derive(Clone, Debug)]
 pub enum MonEvent {
     Down { name: String, detail: String },
     Up { name: String, ms: Option<f32> },
+    /// The certificate expires in `days` days (negative: it has expired).
+    SslExpiring { name: String, days: i64 },
 }
 
 #[derive(Default)]
@@ -260,6 +304,7 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
         .spawn(move || {
             let agent = monitor_agent();
             let mut memory: HashMap<String, MonState> = HashMap::new();
+            let ssl_done: Arc<Mutex<Vec<(String, Result<i64, String>)>>> = Default::default();
             let mut last: Option<Instant> = None;
             loop {
                 std::thread::sleep(Duration::from_millis(500));
@@ -283,20 +328,44 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
                             memory.get(m.target.trim()).cloned().map(|mut s| {
                                 s.name = m.name.clone();
                                 s
-                            }).unwrap_or(MonState {
-                                name: m.name.clone(),
-                                target: m.target.clone(),
-                                kind: kind_of(&m.target),
-                                up: None,
-                                ms: None,
-                                detail: tr("waiting…", "αναμονή…").into(),
-                                fails: 0,
-                            })
+                            }).unwrap_or_else(|| MonState::new(m, tr("waiting…", "αναμονή…")))
                         })
                         .collect();
                     continue;
                 }
                 last = Some(Instant::now());
+
+                // Servers that were removed from the list are forgotten.
+                memory.retain(|k, _| list.iter().any(|m| m.target.trim() == k));
+                // Certificates read since the last round.
+                {
+                    let mut done = ssl_done.lock().unwrap();
+                    for (key, r) in std::mem::take(&mut *done) {
+                        match memory.get_mut(&key) {
+                            Some(st) => st.ssl = Some(r),
+                            // A new server whose first check has not finished yet: keep it for the next round.
+                            None if list.iter().any(|m| m.target.trim() == key) => done.push((key, r)),
+                            None => {}
+                        }
+                    }
+                }
+
+                // Certificates that are due (every 6 h) are read in their own
+                // threads, so a slow TLS host never delays the site checks.
+                let now = Instant::now();
+                let mut ssl_started = std::collections::HashSet::new();
+                for m in &list {
+                    let key = m.target.trim().to_string();
+                    let due = memory.get(&key).is_none_or(|p| ssl_due(p.ssl_checked, &p.ssl, now));
+                    if let Some((host, port)) = crate::ssl::https_host_port(&m.target).filter(|_| due) {
+                        ssl_started.insert(key.clone());
+                        let done = ssl_done.clone();
+                        let _ = std::thread::Builder::new().name("vitalpane-cert".into()).spawn(move || {
+                            let r = crate::ssl::fetch_not_after(&host, port).map(|t| crate::ssl::days_left(t, crate::ssl::now_unix())).map_err(|e| short_err(&e));
+                            done.lock().unwrap().push((key, r));
+                        });
+                    }
+                }
 
                 // run checks in parallel
                 let results: Vec<(MonitorCfg, (bool, Option<f32>, String))> = std::thread::scope(|sc| {
@@ -315,15 +384,17 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
                 for (m, (ok, ms, detail)) in results {
                     let key = m.target.trim().to_string();
                     let prev = memory.get(&key).cloned();
-                    let mut st = prev.clone().unwrap_or(MonState {
-                        name: m.name.clone(),
-                        target: m.target.clone(),
-                        kind: kind_of(&m.target),
-                        up: None,
-                        ms: None,
-                        detail: String::new(),
-                        fails: 0,
-                    });
+                    let mut st = prev.clone().unwrap_or_else(|| MonState::new(&m, ""));
+                    Arc::make_mut(&mut st.log).push(now, ok, ms);
+                    if ssl_started.contains(&key) {
+                        st.ssl_checked = Some(now);
+                    }
+                    if let Some(Ok(days)) = st.ssl {
+                        if ssl_warn_due(days, st.ssl_warned, now) {
+                            st.ssl_warned = Some(now);
+                            events.push(MonEvent::SslExpiring { name: m.name.clone(), days });
+                        }
+                    }
                     st.name = m.name.clone();
                     st.kind = kind_of(&m.target);
                     st.ms = ms;
@@ -356,6 +427,30 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
         })
         .ok();
     out
+}
+
+#[cfg(test)]
+mod ssl_timing_tests {
+    use super::*;
+    #[test]
+    fn certificates_are_read_every_6_hours_and_retried_sooner_after_an_error() {
+        let t0 = Instant::now();
+        let h = |n: u64| t0 + Duration::from_secs(n * 60);
+        assert!(ssl_due(None, &None, t0));
+        assert!(!ssl_due(Some(t0), &Some(Ok(40)), h(359)));
+        assert!(ssl_due(Some(t0), &Some(Ok(40)), h(360)));
+        assert!(!ssl_due(Some(t0), &Some(Err("x".into())), h(29)));
+        assert!(ssl_due(Some(t0), &Some(Err("x".into())), h(30)));
+    }
+    #[test]
+    fn an_expiring_certificate_is_reported_once_a_day() {
+        let t0 = Instant::now();
+        assert!(!ssl_warn_due(SSL_WARN_DAYS, None, t0));
+        assert!(ssl_warn_due(SSL_WARN_DAYS - 1, None, t0));
+        assert!(ssl_warn_due(-3, None, t0));
+        assert!(!ssl_warn_due(5, Some(t0), t0 + Duration::from_secs(23 * 3600)));
+        assert!(ssl_warn_due(5, Some(t0), t0 + Duration::from_secs(24 * 3600)));
+    }
 }
 
 #[cfg(test)]

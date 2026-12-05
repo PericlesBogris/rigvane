@@ -55,8 +55,9 @@ whether your servers are up. Right on your desktop, from a single native exe.
 | **Temperatures** | CPU on AMD Ryzen and Intel Core through the optional VitalPane Sensor, GPU on NVIDIA cards |
 | **History** | Graphs of network, CPU, GPU, RAM, temperatures and ping over the last 5 minutes to 24 hours |
 | **Ping** | Latency graph and packet loss to any host |
-| **Servers & sites** | HTTP, TCP (`host:port`) and ping checks, notifications when a site goes down or comes back |
+| **Servers & sites** | HTTP, TCP (`host:port`) and ping checks, notifications when a site goes down or comes back, uptime and reply times of the last 24 hours, days left on each site's TLS certificate |
 | **Alerts** | High CPU or GPU temperature, high ping or packet loss |
+| **On your phone** | The same notifications on Telegram, Discord or any webhook (ntfy, Slack, Home Assistant…). Tokens are stored encrypted for your Windows account |
 | **Looks** | Styles: Minimal, Compact, Card, Strip. Themes: Glass, Midnight, Neon, Forge, Mono, Light, or Auto to follow Windows. Your own graph colours and your own order of the items |
 | **Placement** | 9 preset positions (taskbar aware) or drag it anywhere |
 | **Control** | Opacity, size, corners, always on top, click-through, start with Windows, global shortcuts |
@@ -70,6 +71,15 @@ Shortcuts: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> shows or hides the widget
 
 1. Get **`VitalPane.exe`** from the [latest release](https://github.com/PericlesBogris/vitalpane/releases/latest).
 2. Run it. It appears in the bottom-right corner and in the tray.
+
+Or install it with [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add vitalpane https://github.com/PericlesBogris/vitalpane
+scoop install vitalpane/vitalpane
+```
+
+Scoop then keeps it up to date with `scoop update vitalpane`.
 
 On a Windows on ARM PC (Snapdragon), take **`VitalPane-arm64.exe`** instead. It is the
 same app built natively; it has no CPU temperature sensor, because the sensor reads x86 CPUs.
@@ -134,7 +144,8 @@ A plain `cargo build -p vitalpane` also works, but that exe cannot install the s
 Tests: `cargo test --workspace`
 
 Releases: push a tag `vX.Y.Z` matching `version` in `Cargo.toml`. GitHub Actions
-builds `VitalPane.exe` and `VitalPane-arm64.exe` and attaches them, with their SHA-256, to the release.
+builds `VitalPane.exe` and `VitalPane-arm64.exe` and attaches them, with their SHA-256, to the release,
+then points the Scoop manifest in `bucket/` at the new version.
 
 ## Contributing
 

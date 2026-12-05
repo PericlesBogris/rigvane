@@ -58,6 +58,40 @@ pub const ASSET: &str = "VitalPane.exe";
 #[cfg(target_arch = "aarch64")]
 pub const ASSET: &str = "VitalPane-arm64.exe";
 
+/// A package manager that installed this copy and should also update it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Manager {
+    Scoop,
+    Winget,
+}
+
+impl Manager {
+    pub fn command(self) -> &'static str {
+        match self {
+            Manager::Scoop => "scoop update vitalpane",
+            Manager::Winget => "winget upgrade PericlesBogris.VitalPane",
+        }
+    }
+}
+
+/// Which package manager owns the exe at `path`, judged by its folder.
+pub fn manager(path: &str) -> Option<Manager> {
+    let p = path.to_ascii_lowercase().replace('/', "\\");
+    if p.contains(r"\scoop\apps\") {
+        Some(Manager::Scoop)
+    } else if p.contains(r"\microsoft\winget\packages\") || p.contains(r"\microsoft\winget\links\") || p.contains(r"\program files\winget\") {
+        Some(Manager::Winget)
+    } else {
+        None
+    }
+}
+
+/// `manager` of the running exe.
+pub fn this_manager() -> Option<Manager> {
+    static M: std::sync::OnceLock<Option<Manager>> = std::sync::OnceLock::new();
+    *M.get_or_init(|| std::env::current_exe().ok().and_then(|p| manager(&p.to_string_lossy())))
+}
+
 /// API URL of the release asset named exactly [`ASSET`].
 pub fn pick_asset(release: &serde_json::Value) -> Option<String> {
     release["assets"]
@@ -162,6 +196,21 @@ pub fn cleanup_old() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn package_managers_are_recognised_by_the_folder() {
+        assert_eq!(manager(r"C:\Users\x\scoop\apps\vitalpane\current\VitalPane.exe"), Some(Manager::Scoop));
+        assert_eq!(manager(r"D:\Tools\Scoop\Apps\vitalpane\1.3.0\VitalPane.exe"), Some(Manager::Scoop));
+        assert_eq!(
+            manager(r"C:\Users\x\AppData\Local\Microsoft\WinGet\Packages\PericlesBogris.VitalPane_Microsoft.Winget.Source_8wekyb3d8bbwe\VitalPane.exe"),
+            Some(Manager::Winget)
+        );
+        assert_eq!(manager(r"C:\Users\x\AppData\Local\Microsoft\WinGet\Links\VitalPane.exe"), Some(Manager::Winget));
+        assert_eq!(manager(r"C:\Program Files\WinGet\Packages\PericlesBogris.VitalPane_x\VitalPane.exe"), Some(Manager::Winget));
+        assert_eq!(manager(r"C:\Users\x\Downloads\VitalPane.exe"), None);
+        assert_eq!(manager(r"C:\scoopy\VitalPane.exe"), None);
+        assert_eq!(Manager::Scoop.command(), "scoop update vitalpane");
+        assert_eq!(Manager::Winget.command(), "winget upgrade PericlesBogris.VitalPane");
+    }
     #[test]
     fn pick_asset_exact_name() {
         let v = serde_json::json!({"assets":[

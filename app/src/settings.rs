@@ -358,6 +358,14 @@ pub struct Settings {
     pub gpu_alert_c: f32,
     pub alert_ping: bool,
     pub ping_alert_ms: f32,
+    // notifications off the PC
+    pub remote: crate::remote::Channels,
+    /// Send a site going down or coming back.
+    pub remote_servers: bool,
+    /// Send certificates that are about to expire.
+    pub remote_ssl: bool,
+    /// Send the temperature and ping alerts.
+    pub remote_alerts: bool,
     // updates
     pub check_updates: bool,
     // task manager shortcut
@@ -412,6 +420,10 @@ impl Default for Settings {
             gpu_alert_c: 83.0,
             alert_ping: false,
             ping_alert_ms: 150.0,
+            remote: Default::default(),
+            remote_servers: true,
+            remote_ssl: true,
+            remote_alerts: false,
             check_updates: true,
             taskmgr_button: TaskMgrButton::Hover,
         }
@@ -419,6 +431,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Whether servers are checked at all: only when the widget, a Windows
+    /// notification or a phone notification uses the result.
+    pub fn monitoring(&self) -> bool {
+        self.show_monitors || self.notify_monitors || ((self.remote_servers || self.remote_ssl) && self.remote.any())
+    }
     /// Colours of the widget: the theme's, with the user's two colours on top when enabled.
     pub fn palette(&self) -> Palette {
         let theme = if self.theme_auto { Theme::auto(SYSTEM_LIGHT.load(Ordering::Relaxed)) } else { self.theme };
@@ -463,6 +480,20 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn servers_are_checked_when_anything_uses_the_result() {
+        let off = Settings { show_monitors: false, notify_monitors: false, remote_servers: true, remote_ssl: true, ..Settings::default() };
+        assert!(!off.monitoring(), "nothing uses the result");
+        let mut phone = off.clone();
+        phone.remote.discord = crate::secret::Secret("https://discord.com/api/webhooks/1/x".into());
+        assert!(phone.monitoring(), "phone notifications alone");
+        let mut no_events = phone.clone();
+        no_events.remote_servers = false;
+        no_events.remote_ssl = false;
+        assert!(!no_events.monitoring(), "a channel without site events");
+        assert!(Settings { show_monitors: true, ..off.clone() }.monitoring());
+        assert!(Settings { notify_monitors: true, ..off }.monitoring());
+    }
     #[test]
     fn auto_theme_follows_windows() {
         assert_eq!(Theme::auto(true), Theme::Light);

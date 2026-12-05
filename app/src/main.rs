@@ -9,12 +9,16 @@ mod migrate;
 mod net;
 mod notify;
 mod probe;
+mod remote;
 mod update;
+mod uptime;
 mod overlay;
 mod platform;
 mod sensor_client;
 mod sensor_install;
+mod secret;
 mod settings;
+mod ssl;
 mod sys;
 mod ui;
 
@@ -89,6 +93,9 @@ struct App {
     upd_snap: update::Status,
     last_update_check: Option<Instant>,
     update_notified: Option<String>,
+    remote_status: remote::Status,
+    /// A chat ID found by "Find", waiting to go into the settings.
+    telegram_chat: Arc<Mutex<Option<String>>>,
     cpu_alarm: notify::Alarm,
     gpu_alarm: notify::Alarm,
     ping_alarm: notify::Alarm,
@@ -219,7 +226,7 @@ impl App {
         let mon_cfg = Arc::new(Mutex::new(probe::MonConfig {
             list: s.monitors.clone(),
             interval_s: s.monitor_interval_s,
-            enabled: s.show_monitors || s.notify_monitors,
+            enabled: s.monitoring(),
             run_now: true,
         }));
         let mons = probe::spawn_monitors(mon_cfg.clone());
@@ -243,6 +250,8 @@ impl App {
             upd_snap: update::Status::Idle,
             last_update_check: None,
             update_notified: None,
+            remote_status: Default::default(),
+            telegram_chat: Default::default(),
             cpu_alarm: notify::Alarm::default(),
             gpu_alarm: notify::Alarm::default(),
             ping_alarm: notify::Alarm::default(),
@@ -467,24 +476,21 @@ impl App {
                 c.run_now = true;
             }
             c.interval_s = self.s.monitor_interval_s;
-            c.enabled = self.s.show_monitors || self.s.notify_monitors;
+            c.enabled = self.s.monitoring();
         }
         let mut events = Vec::new();
         if let Ok(mut m) = self.mons.try_lock() {
             self.mon_snap = m.states.clone();
             events = std::mem::take(&mut m.events);
         }
-        if self.s.notify_monitors {
-            for ev in events {
-                match ev {
-                    probe::MonEvent::Down { name, detail } => {
-                        notify::toast(&t("🔴 {name} is DOWN", "🔴 {name} είναι DOWN").replace("{name}", &name), &detail)
-                    }
-                    probe::MonEvent::Up { name, ms } => notify::toast(
-                        &t("🟢 {name} is back up", "🟢 {name} επανήλθε").replace("{name}", &name),
-                        &ms.map(|m| t("Response {ms} ms", "Απόκριση {ms} ms").replace("{ms}", &format!("{m:.0}"))).unwrap_or_default(),
-                    ),
-                }
+        for ev in events {
+            let (event, title, body) = server_notice(ev);
+            if self.s.notify_monitors {
+                notify::toast(&title, &body);
+            }
+            let wanted = if event == remote::Event::Ssl { self.s.remote_ssl } else { self.s.remote_servers };
+            if wanted {
+                remote::send(&self.s.remote, event, &title, &body);
             }
         }
         if let Ok(u) = self.upd.try_lock() {
@@ -506,9 +512,20 @@ impl App {
                 self.update_notified = Some(version.clone());
                 notify::toast(
                     &t("New VitalPane version {v}", "Νέα έκδοση VitalPane {v}").replace("{v}", version),
-                    t("Open Settings → Updates to install it.", "Άνοιξε τις ρυθμίσεις → Ενημερώσεις για εγκατάσταση."),
+                    &match update::this_manager() {
+                        Some(m) => format!("{} {}", t("Update it with:", "Ενημέρωσέ το με:"), m.command()),
+                        None => t("Open Settings → Updates to install it.", "Άνοιξε τις ρυθμίσεις → Ενημερώσεις για εγκατάσταση.").to_string(),
+                    },
                 );
             }
+        }
+    }
+
+    /// A temperature or ping alert: a Windows toast, and off the PC when chosen.
+    fn alert(&self, title: &str, body: &str) {
+        notify::toast(title, body);
+        if self.s.remote_alerts {
+            remote::send(&self.s.remote, remote::Event::Alert, title, body);
         }
     }
 
@@ -518,13 +535,13 @@ impl App {
             if let Some(t) = self.snap.cpu_temp {
                 let lim = self.s.cpu_alert_c;
                 if self.cpu_alarm.update(t >= lim, t < lim - 5.0, cool) {
-                    notify::toast(&format!("🔥 CPU {t:.0}°C"), &over_limit(lim));
+                    self.alert(&format!("🔥 CPU {t:.0}°C"), &over_limit(lim));
                 }
             }
             if let Some(t) = self.snap.gpu.as_ref().and_then(|g| g.temp) {
                 let lim = self.s.gpu_alert_c;
                 if self.gpu_alarm.update(t >= lim, t < lim - 5.0, cool) {
-                    notify::toast(&format!("🔥 GPU {t:.0}°C"), &over_limit(lim));
+                    self.alert(&format!("🔥 GPU {t:.0}°C"), &over_limit(lim));
                 }
             }
         }
@@ -536,18 +553,39 @@ impl App {
             let fine = p.loss_pct < 10.0 && p.avg.is_some_and(|a| a < lim * 0.8);
             if self.ping_alarm.update(lost || high, fine, cool) {
                 if lost {
-                    notify::toast(
+                    self.alert(
                         t("📡 Connection problem", "📡 Πρόβλημα σύνδεσης"),
                         &t("{n}% packet loss to {target}", "Απώλεια πακέτων {n}% προς {target}").replace("{n}", &format!("{:.0}", p.loss_pct)).replace("{target}", &p.target),
                     );
                 } else {
-                    notify::toast(
+                    self.alert(
                         t("📡 High ping", "📡 Υψηλό ping"),
                         &t("Average {n} ms to {target}", "Μέσος όρος {n} ms προς {target}").replace("{n}", &format!("{:.0}", p.avg.unwrap_or(0.0))).replace("{target}", &p.target),
                     );
                 }
             }
         }
+    }
+}
+
+/// Title and text of a notification about a server.
+fn server_notice(ev: probe::MonEvent) -> (remote::Event, String, String) {
+    match ev {
+        probe::MonEvent::Down { name, detail } => (remote::Event::Down, t("🔴 {name} is DOWN", "🔴 {name} είναι DOWN").replace("{name}", &name), detail),
+        probe::MonEvent::Up { name, ms } => (
+            remote::Event::Up,
+            t("🟢 {name} is back up", "🟢 {name} επανήλθε").replace("{name}", &name),
+            ms.map(|m| t("Response {ms} ms", "Απόκριση {ms} ms").replace("{ms}", &format!("{m:.0}"))).unwrap_or_default(),
+        ),
+        probe::MonEvent::SslExpiring { name, days } => (
+            remote::Event::Ssl,
+            t("🔒 {name}: certificate", "🔒 {name}: πιστοποιητικό").replace("{name}", &name),
+            if days < 0 {
+                t("The TLS certificate has expired.", "Το πιστοποιητικό TLS έχει λήξει.").to_string()
+            } else {
+                t("The TLS certificate expires in {n} days.", "Το πιστοποιητικό TLS λήγει σε {n} ημέρες.").replace("{n}", &days.to_string())
+            },
+        ),
     }
 }
 
@@ -735,6 +773,7 @@ impl eframe::App for App {
                 sensor: &sensor_view,
                 sensor_op: &sensor_op,
                 autostart_error: self.autostart_error.as_deref(),
+                remote_status: self.remote_status.lock().ok().and_then(|g| g.clone()),
             };
             let mut page = self.page;
             let mut close = false;
@@ -779,6 +818,8 @@ impl eframe::App for App {
                     }
                 }
                 ui::Action::TestToast => notify::toast("VitalPane", t("Notifications work.", "Οι ειδοποιήσεις δουλεύουν.")),
+                ui::Action::TestRemote => remote::test(&s.remote, self.remote_status.clone()),
+                ui::Action::FindTelegramChat => remote::find_chat(&s.remote.telegram_token, self.remote_status.clone(), self.telegram_chat.clone()),
                 ui::Action::CheckUpdate => {
                     self.last_update_check = Some(Instant::now());
                     self.update_notified = None;
@@ -801,6 +842,9 @@ impl eframe::App for App {
                 }
                 ui::Action::OpenUrl(u) => platform::open_url(&u),
                 ui::Action::None => {}
+            }
+            if let Some(id) = self.telegram_chat.lock().ok().and_then(|mut f| f.take()) {
+                s.remote.telegram_chat = id;
             }
             self.s = s;
             self.page = page;
