@@ -63,6 +63,8 @@ struct App {
     popup: Option<overlay::Hover>,
     /// Demo mode: a popup kept open without the pointer.
     demo_hover: Option<overlay::Hover>,
+    /// Running as `--demo`: sample numbers fill what the sensor does not send.
+    demo: bool,
     sys: sys::Shared,
     sensor: sensor_client::SensorShared,
     sensor_probe: sensor_install::Probe,
@@ -268,6 +270,7 @@ impl App {
             procs_wanted,
             popup: None,
             demo_hover: demo.and_then(|d| d.hover),
+            demo: demo.is_some(),
             sys,
             sensor,
             sensor_probe: sensor_install::Probe::default(),
@@ -643,12 +646,18 @@ impl eframe::App for App {
         let elapsed = self.last_tick.elapsed();
         if let Ok(snap) = self.sys.try_lock() {
             self.snap = snap.clone();
+            if self.demo {
+                demo::fill(&mut self.snap, self.started.elapsed().as_secs_f64());
+            }
         }
         if let Ok(mut iv) = self.sys_interval.try_lock() {
             *iv = self.s.interval_ms;
         }
         if elapsed >= interval {
             self.net.tick(&self.s.iface, self.s.history_secs);
+            if self.demo {
+                demo::add_traffic(&mut self.net, self.started.elapsed().as_secs_f64(), elapsed.as_secs_f64());
+            }
             self.last_tick = Instant::now();
             let ready = self.snap.ready;
             let gpu = self.snap.gpu.as_ref();

@@ -32,6 +32,13 @@ servers are up. Right on your desktop, from a single native exe.
 - **Private.** No account and no telemetry. It connects only to what you set up (your servers, the ping host, your notifications), to GitHub for updates (and for the PawnIO driver if you install the sensor), and to Cloudflare when you run a speed test.
 - **Open source**, MIT licensed, built and released by GitHub Actions from this repository.
 
+<p align="center">
+  <img src="assets/screenshots/live.gif" width="300" alt="The Card widget live: a download rising and falling on the network graph, CPU and GPU with temperature and watts, RAM, VRAM, drives, ping, the frame rate of the game in front and server status">
+  &nbsp;&nbsp;
+  <img src="assets/screenshots/hover-net.png" width="300" alt="Hovering the network speed shows the programs using the network most and the last speed test">
+</p>
+<p align="center"><sub>Live, with a game in front &nbsp;·&nbsp; Hover over the network speed for the programs using it and your last speed test</sub></p>
+
 ## Styles and themes
 
 <table>
