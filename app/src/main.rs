@@ -547,6 +547,7 @@ impl eframe::App for App {
         if self.last_dock_check.elapsed() >= Duration::from_millis(300) {
             self.last_dock_check = Instant::now();
             platform::hide_from_docks();
+            settings::SYSTEM_LIGHT.store(platform::system_light(), std::sync::atomic::Ordering::Relaxed);
         }
         let interval = Duration::from_millis(self.s.interval_ms);
         let elapsed = self.last_tick.elapsed();

@@ -6,7 +6,7 @@ use egui::{
 use crate::i18n::t;
 use crate::net::{fmt_rate, fmt_total, NetMonitor};
 use crate::probe::{MonState, PingState};
-use crate::settings::{Palette, Settings, Style, TaskMgrButton, Units};
+use crate::settings::{Metric, Palette, Settings, Style, TaskMgrButton, Units};
 use crate::sys::{Battery, SysSnap};
 
 /// Everything the widget can display.
@@ -99,6 +99,39 @@ struct Show {
     battery: bool,
     temps: bool,
     servers: bool,
+    /// Order of the one-line and row styles, and of the Card tiles.
+    line: Vec<Metric>,
+    card: Vec<Metric>,
+}
+
+impl Show {
+    fn has(&self, m: Metric) -> bool {
+        match m {
+            Metric::Net => self.net,
+            Metric::Ping => self.ping,
+            Metric::Cpu => self.cpu,
+            Metric::Gpu => self.gpu,
+            Metric::Ram => self.ram,
+            Metric::Vram => self.vram,
+            Metric::Disk => self.disk,
+            Metric::Battery => self.battery,
+            Metric::Servers => self.servers,
+        }
+    }
+}
+
+fn item_of(m: Metric) -> Item {
+    match m {
+        Metric::Net => Item::Down,
+        Metric::Ping => Item::Ping,
+        Metric::Cpu => Item::Cpu,
+        Metric::Gpu => Item::Gpu,
+        Metric::Ram => Item::Ram,
+        Metric::Vram => Item::Vram,
+        Metric::Disk => Item::Disk,
+        Metric::Battery => Item::Battery,
+        Metric::Servers => Item::Servers,
+    }
 }
 
 fn show(s: &Settings, d: &Data) -> Show {
@@ -114,6 +147,8 @@ fn show(s: &Settings, d: &Data) -> Show {
         battery: s.show_battery && d.sys.battery.is_some(),
         temps: s.show_temps,
         servers: s.show_monitors && !s.monitors.is_empty(),
+        line: s.ordered(&Metric::LINE),
+        card: s.ordered(&Metric::CARD),
     };
     if !(sh.net || sh.cpu || sh.gpu || sh.ram || sh.disk || sh.battery || sh.ping || sh.servers) {
         sh.net = true; // never render an empty widget
@@ -124,59 +159,20 @@ fn show(s: &Settings, d: &Data) -> Show {
 /// Items drawn in a row (Minimal / Strip) or as rows (Compact).
 fn line_items(sh: &Show) -> Vec<Item> {
     let mut v = Vec::new();
-    if sh.net {
-        v.push(Item::Down);
-        v.push(Item::Up);
-    }
-    if sh.ping {
-        v.push(Item::Ping);
-    }
-    if sh.cpu {
-        v.push(Item::Cpu);
-    }
-    if sh.gpu {
-        v.push(Item::Gpu);
-    }
-    if sh.ram {
-        v.push(Item::Ram);
-    }
-    if sh.disk {
-        v.push(Item::Disk);
-    }
-    if sh.battery {
-        v.push(Item::Battery);
-    }
-    if sh.servers {
-        v.push(Item::Servers);
+    // VRAM has no place in these styles.
+    for m in sh.line.iter().filter(|m| **m != Metric::Vram && sh.has(**m)) {
+        v.push(item_of(*m));
+        if *m == Metric::Net {
+            v.push(Item::Up);
+        }
     }
     v
 }
 
 /// Tiles in the Card style.
 fn tile_items(sh: &Show) -> Vec<Item> {
-    let mut v = Vec::new();
-    if sh.cpu {
-        v.push(Item::Cpu);
-    }
-    if sh.gpu {
-        v.push(Item::Gpu);
-    }
-    if sh.ram {
-        v.push(Item::Ram);
-    }
-    if sh.vram {
-        v.push(Item::Vram);
-    }
-    if sh.disk {
-        v.push(Item::Disk);
-    }
-    if sh.battery {
-        v.push(Item::Battery);
-    }
-    if sh.ping {
-        v.push(Item::Ping);
-    }
-    v
+    // The network block and the servers have their own fixed places in the card.
+    sh.card.iter().filter(|m| !matches!(m, Metric::Net | Metric::Servers) && sh.has(**m)).map(|m| item_of(*m)).collect()
 }
 
 // Inline segment widths (Minimal / Strip), base units.
@@ -458,7 +454,7 @@ fn sep(p: &Painter, x: f32, rect: Rect, pal: &Palette, inset: f32) {
 
 /// Little "task manager" glyph: three bars in a rounded badge.
 pub fn draw_taskmgr_button(p: &Painter, r: Rect, s: &Settings, hovered: bool) {
-    let pal = s.theme.palette();
+    let pal = s.palette();
     let rad = CornerRadius::same((r.height() * 0.3) as u8);
     p.rect_filled(r, rad, with_alpha(pal.bg, if hovered { 1.0 } else { 0.85 }));
     p.rect_stroke(
@@ -870,7 +866,7 @@ fn popup_row(p: &Painter, r: Rect, left: &str, right: &str, header: bool, pal: &
 
 /// A popup's content: the servers, the busiest programs, or the drives.
 pub fn draw_popup(p: &Painter, rect: Rect, s: &Settings, hover: Hover, sys: &SysSnap, mons: &[MonState]) {
-    let pal = s.theme.palette();
+    let pal = s.palette();
     let bg = Settings { opacity: s.opacity.max(0.92), ..s.clone() };
     background(p, rect, &bg, &pal);
     let k = s.scale;
@@ -922,7 +918,7 @@ pub fn draw_popup(p: &Painter, rect: Rect, s: &Settings, hover: Hover, sys: &Sys
 // ------------------------------------------------------------------ main draw
 
 pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
-    let pal = s.theme.palette();
+    let pal = s.palette();
     let k = s.scale;
     let sh = show(s, d);
     background(p, rect, s, &pal);
@@ -1072,6 +1068,26 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
 mod tests {
     use super::*;
     use crate::probe::MonitorCfg;
+
+    fn items(s: &Settings) -> (Vec<Item>, Vec<Item>) {
+        let (net, ping) = (NetMonitor::new(), PingState::default());
+        let sys = SysSnap { gpu: Some(Default::default()), ..SysSnap::default() };
+        let sh = show(s, &Data { net: &net, sys: &sys, ping: &ping, mons: &[] });
+        (line_items(&sh), tile_items(&sh))
+    }
+    #[test]
+    fn built_in_order_is_unchanged() {
+        let (line, tiles) = items(&Settings::default());
+        assert!(line == [Item::Down, Item::Up, Item::Ping, Item::Cpu, Item::Gpu, Item::Ram]);
+        assert!(tiles == [Item::Cpu, Item::Gpu, Item::Ram, Item::Vram, Item::Ping]);
+    }
+    #[test]
+    fn the_users_order_applies_to_rows_and_tiles() {
+        let s = Settings { order: vec![Metric::Ram, Metric::Ping, Metric::Net], ..Settings::default() };
+        let (line, tiles) = items(&s);
+        assert!(line == [Item::Ram, Item::Ping, Item::Down, Item::Up, Item::Cpu, Item::Gpu]);
+        assert!(tiles == [Item::Ram, Item::Ping, Item::Cpu, Item::Gpu, Item::Vram]);
+    }
 
     fn with_servers(style: Style) -> Settings {
         Settings {

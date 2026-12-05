@@ -1,7 +1,12 @@
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::i18n::{t, Lang};
+
+/// Whether Windows is in light app mode; refreshed by the app every few seconds.
+pub static SYSTEM_LIGHT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
@@ -39,6 +44,8 @@ pub enum Theme {
     Forge,
     Mono,
     Light,
+    /// Light or Glass, following the Windows app mode.
+    Auto,
 }
 
 pub struct Palette {
@@ -52,13 +59,14 @@ pub struct Palette {
 }
 
 impl Theme {
-    pub const ALL: [Theme; 6] = [
+    pub const ALL: [Theme; 7] = [
         Theme::Glass,
         Theme::Midnight,
         Theme::Neon,
         Theme::Forge,
         Theme::Mono,
         Theme::Light,
+        Theme::Auto,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -68,11 +76,21 @@ impl Theme {
             Theme::Forge => "Forge",
             Theme::Mono => "Mono",
             Theme::Light => "Light",
+            Theme::Auto => t("Auto", "Αυτόματο"),
+        }
+    }
+    /// The theme actually drawn: Auto becomes Light or Glass.
+    pub fn resolve(self, system_light: bool) -> Theme {
+        match self {
+            Theme::Auto if system_light => Theme::Light,
+            Theme::Auto => Theme::Glass,
+            other => other,
         }
     }
     pub fn palette(self) -> Palette {
         let c = Color32::from_rgb;
-        match self {
+        match self.resolve(SYSTEM_LIGHT.load(Ordering::Relaxed)) {
+            Theme::Auto => unreachable!("resolve never returns Auto"),
             Theme::Glass => Palette {
                 bg: c(18, 20, 26),
                 border: c(255, 255, 255),
@@ -203,12 +221,54 @@ pub enum TaskMgrButton {
     Always,
 }
 
+/// The things the widget shows, for the user's own order.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Metric {
+    Net,
+    Ping,
+    Cpu,
+    Gpu,
+    Ram,
+    Vram,
+    Disk,
+    Battery,
+    Servers,
+}
+
+impl Metric {
+    /// Built-in order of the one-line and row styles.
+    pub const LINE: [Metric; 9] =
+        [Metric::Net, Metric::Ping, Metric::Cpu, Metric::Gpu, Metric::Ram, Metric::Vram, Metric::Disk, Metric::Battery, Metric::Servers];
+    /// Built-in order of the Card style (ping sits with the tiles, after the hardware).
+    pub const CARD: [Metric; 9] =
+        [Metric::Net, Metric::Cpu, Metric::Gpu, Metric::Ram, Metric::Vram, Metric::Disk, Metric::Battery, Metric::Ping, Metric::Servers];
+    pub fn name(self) -> &'static str {
+        match self {
+            Metric::Net => t("Network speed", "Ταχύτητα δικτύου"),
+            Metric::Ping => "Ping",
+            Metric::Cpu => "CPU",
+            Metric::Gpu => "GPU",
+            Metric::Ram => "RAM",
+            Metric::Vram => "VRAM",
+            Metric::Disk => t("Disk", "Δίσκος"),
+            Metric::Battery => t("Battery", "Μπαταρία"),
+            Metric::Servers => "Servers & sites",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
     pub language: Lang,
     pub style: Style,
     pub theme: Theme,
+    /// Use `accent` and `accent2` instead of the theme's two graph colours.
+    pub custom_colors: bool,
+    pub accent: [u8; 3],
+    pub accent2: [u8; 3],
+    /// The user's own order; empty means the built-in order of each style.
+    pub order: Vec<Metric>,
     pub anchor: Anchor,
     pub custom_pos: Option<[f32; 2]>,
     pub margin: f32,
@@ -258,6 +318,10 @@ impl Default for Settings {
             language: Lang::En,
             style: Style::Card,
             theme: Theme::Glass,
+            custom_colors: false,
+            accent: [79, 195, 247],
+            accent2: [255, 138, 101],
+            order: Vec::new(),
             anchor: Anchor::BottomRight,
             custom_pos: None,
             margin: 14.0,
@@ -298,10 +362,84 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// Colours of the widget: the theme's, with the user's two colours on top when enabled.
+    pub fn palette(&self) -> Palette {
+        let mut pal = self.theme.palette();
+        if self.custom_colors {
+            let [r, g, b] = self.accent;
+            pal.down = Color32::from_rgb(r, g, b);
+            let [r, g, b] = self.accent2;
+            pal.up = Color32::from_rgb(r, g, b);
+        }
+        pal
+    }
+    /// The order to draw in: the user's, with anything it leaves out added in the built-in order.
+    pub fn ordered(&self, builtin: &[Metric]) -> Vec<Metric> {
+        let mut v: Vec<Metric> = Vec::new();
+        for m in self.order.iter().chain(builtin) {
+            if !v.contains(m) {
+                v.push(*m);
+            }
+        }
+        v
+    }
+    /// Move a metric one place up or down in the user's order, starting it from `builtin`.
+    pub fn move_metric(&mut self, builtin: &[Metric], m: Metric, up: bool) {
+        let mut v = self.ordered(builtin);
+        if let Some(i) = v.iter().position(|x| *x == m) {
+            let j = if up { i.checked_sub(1) } else { Some(i + 1).filter(|j| *j < v.len()) };
+            if let Some(j) = j {
+                v.swap(i, j);
+                self.order = v;
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn auto_theme_follows_windows() {
+        assert_eq!(Theme::Auto.resolve(true), Theme::Light);
+        assert_eq!(Theme::Auto.resolve(false), Theme::Glass);
+        assert_eq!(Theme::Neon.resolve(true), Theme::Neon);
+    }
+    #[test]
+    fn own_colours_replace_the_graph_colours_only_when_enabled() {
+        let mut s = Settings { theme: Theme::Neon, accent: [1, 2, 3], accent2: [4, 5, 6], ..Settings::default() };
+        assert_eq!(s.palette().down, Theme::Neon.palette().down);
+        s.custom_colors = true;
+        let p = s.palette();
+        assert_eq!((p.down, p.up, p.bg), (Color32::from_rgb(1, 2, 3), Color32::from_rgb(4, 5, 6), Theme::Neon.palette().bg));
+    }
+    #[test]
+    fn order_defaults_to_the_built_in_one() {
+        assert_eq!(Settings::default().ordered(&Metric::CARD), Metric::CARD.to_vec());
+    }
+    #[test]
+    fn a_partial_or_repeated_order_still_lists_everything_once() {
+        let s = Settings { order: vec![Metric::Ram, Metric::Ram, Metric::Net], ..Settings::default() };
+        let v = s.ordered(&Metric::LINE);
+        assert_eq!(v.len(), 9);
+        assert_eq!(&v[..3], &[Metric::Ram, Metric::Net, Metric::Ping]);
+    }
+    #[test]
+    fn moving_a_metric_swaps_it_with_its_neighbour() {
+        let mut s = Settings::default();
+        s.move_metric(&Metric::LINE, Metric::Cpu, true);
+        assert_eq!(&s.order[..3], &[Metric::Net, Metric::Cpu, Metric::Ping]);
+        s.move_metric(&Metric::LINE, Metric::Net, true); // already first
+        assert_eq!(s.order[0], Metric::Net);
+        s.move_metric(&Metric::LINE, Metric::Servers, false); // already last
+        assert_eq!(s.order[8], Metric::Servers);
+    }
+    #[test]
+    fn old_settings_without_the_new_fields_still_load() {
+        let old: Settings = serde_json::from_str(r#"{"theme":"Neon"}"#).unwrap();
+        assert!(old.order.is_empty() && !old.custom_colors);
+    }
     #[test]
     fn defaults_have_no_personal_monitors() {
         let s = Settings::default();

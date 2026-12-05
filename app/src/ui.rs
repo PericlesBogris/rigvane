@@ -12,7 +12,7 @@ use egui::{
 use crate::net::NetMonitor;
 use crate::overlay::{self, regular, semibold};
 use crate::probe::{kind_of, Kind, MonState, MonitorCfg, PingState};
-use crate::settings::{Anchor, Iface, Settings, Style, TaskMgrButton, Theme, Units};
+use crate::settings::{Anchor, Iface, Metric, Settings, Style, TaskMgrButton, Theme, Units};
 use crate::sys::SysSnap;
 use crate::update;
 
@@ -559,7 +559,7 @@ fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
     });
 
     group(ui, t("Theme", "Θέμα"));
-    let cols = if ui.available_width() > 600.0 { 6 } else { 3 };
+    let cols = if ui.available_width() > 600.0 { Theme::ALL.len() } else { 4 };
     let tw = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
     egui::Grid::new("themes").spacing(vec2(gap, gap)).show(ui, |ui| {
         for (i, th) in Theme::ALL.iter().enumerate() {
@@ -598,6 +598,19 @@ fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
             if (i + 1) % cols == 0 {
                 ui.end_row();
             }
+        }
+    });
+
+    ui.add_space(6.0);
+    if s.theme == Theme::Auto {
+        note(ui, ic::INFO, SUB, t("Auto follows Windows: Light in light mode, Glass in dark mode.", "Το Αυτόματο ακολουθεί τα Windows: Light στη φωτεινή λειτουργία, Glass στη σκούρα."));
+    }
+    row(ui, t("Your own colours", "Δικά σου χρώματα"), Some(t("Pick the download and upload colours instead of the theme's.", "Διάλεξε τα χρώματα για download και upload αντί για του θέματος.")), |ui| {
+        toggle(ui, &mut s.custom_colors);
+        if s.custom_colors {
+            ui.add_space(6.0);
+            ui.color_edit_button_srgb(&mut s.accent2).on_hover_text("Upload");
+            ui.color_edit_button_srgb(&mut s.accent).on_hover_text("Download");
         }
     });
 
@@ -746,6 +759,38 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
     row(ui, t("Temperatures", "Θερμοκρασίες"), Some(t("Next to CPU and GPU. Yellow from 70°C, red from 82°C.", "Δίπλα σε CPU και GPU. Κίτρινο από 70°C, κόκκινο από 82°C.")), |ui| {
         toggle(ui, &mut s.show_temps);
     });
+
+    group(ui, t("Order", "Σειρά"));
+    let builtin: &[Metric] = if s.style == Style::Card { &Metric::CARD } else { &Metric::LINE };
+    let list = s.ordered(builtin);
+    let mut moved = None;
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        for (i, m) in list.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{}.", i + 1)).font(regular(12.0)).color(SUB));
+                ui.label(RichText::new(m.name()).font(semibold(13.0)).color(TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add_enabled(i + 1 < list.len(), egui::Button::new("▼").small()).clicked() {
+                        moved = Some((*m, false));
+                    }
+                    if ui.add_enabled(i > 0, egui::Button::new("▲").small()).clicked() {
+                        moved = Some((*m, true));
+                    }
+                });
+            });
+        }
+    });
+    if let Some((m, up)) = moved {
+        s.move_metric(builtin, m, up);
+    }
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui.add_enabled(!s.order.is_empty(), egui::Button::new(t("Back to the built-in order", "Επαναφορά της αρχικής σειράς"))).clicked() {
+            s.order.clear();
+        }
+    });
+    note(ui, ic::INFO, SUB, t("In the Card style the network graph stays on top and the servers at the bottom; the order moves the tiles. VRAM has a tile only in Card.", "Στο στυλ Card το γράφημα δικτύου μένει πάνω και οι servers κάτω· η σειρά αλλάζει τα πλακίδια. Το VRAM έχει πλακίδιο μόνο στο Card."));
 
     group(ui, t("Your system", "Το σύστημά σου"));
     card_frame().show(ui, |ui| {
