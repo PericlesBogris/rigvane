@@ -12,7 +12,7 @@ path = "src/main.rs"
 vitalpane-proto = { path = "../proto" }
 eframe = { version = "0.38", default-features = false, features = ["glow", "persistence", "default_fonts"] }
 egui = "0.38"
-sysinfo = { version = "0.40", default-features = false, features = ["network", "system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["network", "system", "disk"] }
 serde = { version = "1", features = ["derive"] }
 tray-icon = "0.28"
 global-hotkey = "0.11"

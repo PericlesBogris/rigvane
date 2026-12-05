@@ -7,7 +7,7 @@ use crate::i18n::t;
 use crate::net::{fmt_rate, fmt_total, NetMonitor};
 use crate::probe::{MonState, PingState};
 use crate::settings::{Palette, Settings, Style, TaskMgrButton, Units};
-use crate::sys::SysSnap;
+use crate::sys::{Battery, SysSnap};
 
 /// Everything the widget can display.
 pub struct Data<'a> {
@@ -83,6 +83,8 @@ enum Item {
     Gpu,
     Ram,
     Vram,
+    Disk,
+    Battery,
     Servers,
 }
 
@@ -93,6 +95,8 @@ struct Show {
     gpu: bool,
     ram: bool,
     vram: bool,
+    disk: bool,
+    battery: bool,
     temps: bool,
     servers: bool,
 }
@@ -106,10 +110,12 @@ fn show(s: &Settings, d: &Data) -> Show {
         gpu: s.show_gpu && has_gpu,
         ram: s.show_ram,
         vram: s.show_vram && s.show_gpu && has_gpu,
+        disk: s.show_disk && !d.sys.disks.is_empty(),
+        battery: s.show_battery && d.sys.battery.is_some(),
         temps: s.show_temps,
         servers: s.show_monitors && !s.monitors.is_empty(),
     };
-    if !(sh.net || sh.cpu || sh.gpu || sh.ram || sh.ping || sh.servers) {
+    if !(sh.net || sh.cpu || sh.gpu || sh.ram || sh.disk || sh.battery || sh.ping || sh.servers) {
         sh.net = true; // never render an empty widget
     }
     sh
@@ -134,6 +140,12 @@ fn line_items(sh: &Show) -> Vec<Item> {
     if sh.ram {
         v.push(Item::Ram);
     }
+    if sh.disk {
+        v.push(Item::Disk);
+    }
+    if sh.battery {
+        v.push(Item::Battery);
+    }
     if sh.servers {
         v.push(Item::Servers);
     }
@@ -154,6 +166,12 @@ fn tile_items(sh: &Show) -> Vec<Item> {
     }
     if sh.vram {
         v.push(Item::Vram);
+    }
+    if sh.disk {
+        v.push(Item::Disk);
+    }
+    if sh.battery {
+        v.push(Item::Battery);
     }
     if sh.ping {
         v.push(Item::Ping);
@@ -179,6 +197,7 @@ fn inline_width(item: Item, sh: &Show) -> f32 {
             }
         }
         Item::Ram | Item::Vram => 80.0,
+        Item::Disk | Item::Battery => 84.0,
         Item::Servers => 84.0,
     }
 }
@@ -519,6 +538,26 @@ fn item_val(item: Item, sys: &SysSnap, pal: &Palette) -> Val {
                 color: pal.up,
             }
         }
+        Item::Disk => {
+            let disk = crate::sys::main_disk(&sys.disks, &crate::sys::system_drive());
+            Val {
+                label: "DISK",
+                pct: disk.map(|d| d.used_pct()),
+                temp: None,
+                detail: disk.map(|d| format!("{} {}", size_str(d.free), t("free", "ελεύθερα"))).unwrap_or_default(),
+                color: pal.down,
+            }
+        }
+        Item::Battery => {
+            let b = sys.battery.unwrap_or_default();
+            Val {
+                label: "BAT",
+                pct: Some(b.pct as f32),
+                temp: None,
+                detail: battery_detail(&b),
+                color: if b.pct <= 15 { BAD } else if b.pct <= 30 { WARN } else { GOOD },
+            }
+        }
         _ => Val { label: "", pct: None, temp: None, detail: String::new(), color: pal.dim },
     }
 }
@@ -624,6 +663,11 @@ fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette,
 
     let v = item_val(item, d.sys, pal);
     p.text(inner.left_top(), Align2::LEFT_TOP, v.label, semibold(9.5 * k), with_alpha(v.color, 0.95));
+    if item == Item::Disk {
+        if let Some(disk) = crate::sys::main_disk(&d.sys.disks, &crate::sys::system_drive()) {
+            p.text(inner.right_top(), Align2::RIGHT_TOP, &disk.mount, regular(9.5 * k), pal.dim);
+        }
+    }
     if sh.temps {
         if let Some(t) = v.temp {
             p.text(inner.right_top(), Align2::RIGHT_TOP, format!("{:.0}°C", t), semibold(11.0 * k), heat_color(t, pal));
@@ -643,7 +687,7 @@ fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette,
             ("%".into(), regular(12.0 * k), pal.dim),
         ],
     );
-    if matches!(item, Item::Ram | Item::Vram) || (item == Item::Gpu && sh.temps && v.temp.is_some()) {
+    if matches!(item, Item::Ram | Item::Vram | Item::Disk | Item::Battery) || (item == Item::Gpu && sh.temps && v.temp.is_some()) {
         p.text(pos2(inner.right(), mid + 2.0 * k), Align2::RIGHT_CENTER, &v.detail, regular(9.5 * k), pal.dim);
     }
     let b = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 4.0 * k), pos2(inner.right(), inner.bottom()));
@@ -684,49 +728,193 @@ fn inline_layout(rect: Rect, s: &Settings, sh: &Show) -> Vec<(Item, f32)> {
     out
 }
 
-/// Where the "SRV n/m" summary sits, for the hover list. None in the Card
-/// style, which lists every server already.
-pub fn servers_rect(rect: Rect, s: &Settings, d: &Data) -> Option<Rect> {
-    let sh = show(s, d);
-    if !sh.servers || s.monitors.is_empty() {
-        return None;
+/// Tiles of the Card style and where they sit.
+fn card_tiles(rect: Rect, s: &Settings, sh: &Show) -> Vec<(Item, Rect)> {
+    let k = s.scale;
+    let inner = rect.shrink(CARD_PAD * k);
+    let mut y = inner.top() + CARD_HEADER * k;
+    if sh.net {
+        y += (CARD_NUMS + CARD_GRAPH + if s.show_totals { CARD_TOTALS } else { 0.0 } + 12.0) * k;
     }
+    let tiles = tile_items(sh);
+    let tw = (inner.width() - TILE_GAP * k) / 2.0;
+    tiles
+        .iter()
+        .enumerate()
+        .map(|(i, it)| {
+            let full = i == tiles.len() - 1 && tiles.len() % 2 == 1;
+            let x = inner.left() + (i % 2) as f32 * (tw + TILE_GAP * k);
+            let ty = y + (i / 2) as f32 * (TILE_H + TILE_GAP) * k;
+            (*it, Rect::from_min_size(pos2(x, ty), vec2(if full { inner.width() } else { tw }, TILE_H * k)))
+        })
+        .collect()
+}
+
+/// Where every item of the widget sits.
+fn item_rects(rect: Rect, s: &Settings, sh: &Show) -> Vec<(Item, Rect)> {
     let k = s.scale;
     match s.style {
-        Style::Minimal | Style::Strip => inline_layout(rect, s, &sh)
+        Style::Minimal | Style::Strip => inline_layout(rect, s, sh)
             .into_iter()
-            .find(|(it, _)| *it == Item::Servers)
-            .map(|(it, x)| Rect::from_min_max(pos2(x - 4.0 * k, rect.top()), pos2(x + (inline_width(it, &sh) + 4.0) * k, rect.bottom()))),
-        Style::Compact => line_items(&sh).iter().position(|it| *it == Item::Servers).map(|i| {
-            let top = rect.top() + 6.0 * k + ROW_H * k * i as f32;
-            // Up to the Task Manager button's gutter, which keeps its own hover.
-            Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right() - gutter(s) * k, top + ROW_H * k))
-        }),
-        Style::Card => None,
+            .map(|(it, x)| (it, Rect::from_min_max(pos2(x - 4.0 * k, rect.top()), pos2(x + (inline_width(it, sh) + 4.0) * k, rect.bottom()))))
+            .collect(),
+        Style::Compact => line_items(sh)
+            .into_iter()
+            .enumerate()
+            .map(|(i, it)| {
+                let top = rect.top() + 6.0 * k + ROW_H * k * i as f32;
+                // Up to the Task Manager button's gutter, which keeps its own hover.
+                (it, Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right() - gutter(s) * k, top + ROW_H * k)))
+            })
+            .collect(),
+        Style::Card => card_tiles(rect, s, sh),
     }
+}
+
+/// What the pointer can rest on to get a popup with details.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hover {
+    /// Every server, up or down.
+    Servers,
+    /// The programs using the CPU, the memory or the graphics card most.
+    Cpu,
+    Ram,
+    Gpu,
+    /// Every drive, and the read and write speed.
+    Disk,
+}
+
+impl Hover {
+    /// Needs the list of busiest programs.
+    pub fn wants_programs(self) -> bool {
+        matches!(self, Hover::Cpu | Hover::Ram | Hover::Gpu)
+    }
+}
+
+fn hover_of(item: Item, style: Style) -> Option<Hover> {
+    match item {
+        Item::Cpu => Some(Hover::Cpu),
+        Item::Ram => Some(Hover::Ram),
+        Item::Gpu | Item::Vram => Some(Hover::Gpu),
+        Item::Disk => Some(Hover::Disk),
+        // The Card style lists every server already.
+        Item::Servers if style != Style::Card => Some(Hover::Servers),
+        _ => None,
+    }
+}
+
+/// The areas of the widget that open a popup.
+pub fn hover_areas(rect: Rect, s: &Settings, d: &Data) -> Vec<(Hover, Rect)> {
+    let sh = show(s, d);
+    item_rects(rect, s, &sh).into_iter().filter_map(|(it, r)| hover_of(it, s.style).map(|h| (h, r))).collect()
+}
+
+/// The popup for the point under the pointer, and the area it belongs to.
+pub fn hover_at(rect: Rect, s: &Settings, d: &Data, pos: Pos2) -> Option<(Hover, Rect)> {
+    hover_areas(rect, s, d).into_iter().find(|(_, r)| r.contains(pos))
 }
 
 const LIST_W: f32 = 260.0;
 const LIST_PAD: f32 = 10.0;
+/// Programs listed in a popup (a fixed number of rows keeps its size steady).
+const TOP_ROWS: usize = 5;
 
-/// Size of the hover list of servers, in points.
-pub fn server_list_size(s: &Settings) -> Vec2 {
-    vec2(LIST_W, LIST_PAD * 2.0 + CHIP_H * s.monitors.len().max(1) as f32) * s.scale
+fn popup_rows(s: &Settings, hover: Hover, sys: &SysSnap) -> usize {
+    match hover {
+        Hover::Servers => s.monitors.len().max(1),
+        Hover::Cpu | Hover::Ram | Hover::Gpu => 1 + TOP_ROWS,
+        Hover::Disk => 1 + sys.disks.len().max(1),
+    }
 }
 
-/// The hover list: one row per server, up / down / waiting.
-pub fn draw_server_list(p: &Painter, rect: Rect, s: &Settings, mons: &[MonState]) {
+/// Size of a popup, in points.
+pub fn popup_size(s: &Settings, hover: Hover, sys: &SysSnap) -> Vec2 {
+    vec2(LIST_W, LIST_PAD * 2.0 + CHIP_H * popup_rows(s, hover, sys) as f32) * s.scale
+}
+
+/// "931 GB", "1.82 TB", "512 MB".
+pub fn size_str(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b >= 1024f64.powi(4) {
+        format!("{:.2} TB", b / 1024f64.powi(4))
+    } else if b >= 10.0 * 1024f64.powi(3) {
+        format!("{:.0} GB", b / 1024f64.powi(3))
+    } else if b >= 1024f64.powi(3) {
+        format!("{:.1} GB", b / 1024f64.powi(3))
+    } else {
+        format!("{:.0} MB", b / 1024f64.powi(2))
+    }
+}
+
+/// "charging", "full", "2h 05m", or nothing when Windows has no estimate yet.
+pub fn battery_detail(b: &Battery) -> String {
+    match (b.plugged, b.secs_left) {
+        (true, _) if b.pct >= 100 => t("full", "πλήρης").into(),
+        (true, _) => t("charging", "φορτίζει").into(),
+        (false, Some(secs)) => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
+        (false, None) => String::new(),
+    }
+}
+
+fn popup_row(p: &Painter, r: Rect, left: &str, right: &str, header: bool, pal: &Palette, k: f32) {
+    let cy = r.center().y;
+    if header {
+        p.text(pos2(r.left() + 4.0 * k, cy), Align2::LEFT_CENTER, left, semibold(9.5 * k), with_alpha(pal.down, 0.95));
+        p.text(pos2(r.right() - 4.0 * k, cy), Align2::RIGHT_CENTER, right, regular(9.5 * k), pal.dim);
+    } else {
+        p.text(pos2(r.left() + 4.0 * k, cy), Align2::LEFT_CENTER, truncate(left, 24), regular(11.0 * k), pal.text);
+        p.text(pos2(r.right() - 4.0 * k, cy), Align2::RIGHT_CENTER, right, semibold(10.0 * k), pal.dim);
+    }
+}
+
+/// A popup's content: the servers, the busiest programs, or the drives.
+pub fn draw_popup(p: &Painter, rect: Rect, s: &Settings, hover: Hover, sys: &SysSnap, mons: &[MonState]) {
     let pal = s.theme.palette();
     let bg = Settings { opacity: s.opacity.max(0.92), ..s.clone() };
     background(p, rect, &bg, &pal);
     let k = s.scale;
-    for (i, cfg) in s.monitors.iter().enumerate() {
-        let state = mons.iter().find(|m| m.target.trim() == cfg.target.trim());
-        let r = Rect::from_min_size(
+    let row = |i: usize| {
+        Rect::from_min_size(
             pos2(rect.left() + LIST_PAD * k, rect.top() + (LIST_PAD + CHIP_H * i as f32) * k),
             vec2(rect.width() - LIST_PAD * 2.0 * k, CHIP_H * k),
-        );
-        server_chip(p, r, &cfg.name, state, &pal, k);
+        )
+    };
+    let programs = t("Top programs", "Κορυφαία προγράμματα");
+    // One line when there is nothing to list: "…" while waiting, "—" when idle.
+    let list = |title: &str, rows: Option<Vec<(String, String)>>| {
+        popup_row(p, row(0), title, programs, true, &pal, k);
+        match rows {
+            None => popup_row(p, row(1), "…", "", false, &pal, k),
+            Some(rows) if rows.is_empty() => popup_row(p, row(1), "—", "", false, &pal, k),
+            Some(rows) => {
+                for (i, (name, value)) in rows.iter().take(TOP_ROWS).enumerate() {
+                    popup_row(p, row(i + 1), name, value, false, &pal, k);
+                }
+            }
+        }
+    };
+    match hover {
+        Hover::Servers => {
+            for (i, cfg) in s.monitors.iter().enumerate() {
+                let state = mons.iter().find(|m| m.target.trim() == cfg.target.trim());
+                server_chip(p, row(i), &cfg.name, state, &pal, k);
+            }
+        }
+        Hover::Cpu => list("CPU", sys.top.as_ref().map(|t| t.cpu.iter().map(|(n, c)| (n.clone(), format!("{c:.1}%"))).collect())),
+        Hover::Ram => list("RAM", sys.top.as_ref().map(|t| t.ram.iter().map(|(n, m)| (n.clone(), size_str(*m))).collect())),
+        Hover::Gpu => list("GPU", sys.top.as_ref().map(|t| t.gpu.iter().map(|(n, g)| (n.clone(), format!("{g:.0}%"))).collect())),
+        Hover::Disk => {
+            let rate = |v: f64| {
+                let (n, u) = fmt_rate(v, Units::Bytes);
+                format!("{n} {u}")
+            };
+            let speed = format!("{} {}  ·  {} {}", t("Read", "Ανάγν."), rate(sys.disk_read), t("Write", "Εγγρ."), rate(sys.disk_write));
+            popup_row(p, row(0), t("DISKS", "ΔΙΣΚΟΙ"), &speed, true, &pal, k);
+            for (i, d) in sys.disks.iter().enumerate() {
+                let text = t("{a} free of {b}", "{a} ελεύθερα από {b}").replace("{a}", &size_str(d.free)).replace("{b}", &size_str(d.total));
+                popup_row(p, row(i + 1), &d.mount, &text, false, &pal, k);
+            }
+        }
     }
 }
 
@@ -850,23 +1038,12 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
                 sections += 1;
             }
 
-            let tiles = tile_items(&sh);
-            if !tiles.is_empty() {
-                if sections > 0 {
-                    y += 12.0 * k;
+            let tiles = card_tiles(rect, s, &sh);
+            if let Some((_, last)) = tiles.last() {
+                for (it, r) in &tiles {
+                    tile(p, *r, *it, d, &sh, &pal, k);
                 }
-                let tw = (inner.width() - TILE_GAP * k) / 2.0;
-                for (i, it) in tiles.iter().enumerate() {
-                    let col = (i % 2) as f32;
-                    let row = (i / 2) as f32;
-                    let full = i == tiles.len() - 1 && tiles.len() % 2 == 1;
-                    let x = inner.left() + col * (tw + TILE_GAP * k);
-                    let ty = y + row * (TILE_H + TILE_GAP) * k;
-                    let w = if full { inner.width() } else { tw };
-                    tile(p, Rect::from_min_size(pos2(x, ty), vec2(w, TILE_H * k)), *it, d, &sh, &pal, k);
-                }
-                let rows = tiles.len().div_ceil(2) as f32;
-                y += (rows * TILE_H + (rows - 1.0) * TILE_GAP) * k;
+                y = last.bottom();
                 sections += 1;
             }
 
@@ -904,34 +1081,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn servers_rect_inside_widget() {
-        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
-        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[] };
-        for style in [Style::Minimal, Style::Strip, Style::Compact] {
-            let s = with_servers(style);
-            let rect = Rect::from_min_size(Pos2::ZERO, size(&s, &d));
-            let r = servers_rect(rect, &s, &d).expect("servers shown");
-            assert!(rect.expand(1.0).contains_rect(r), "{style:?}: {r:?} not in {rect:?}");
-            assert!(r.width() > 20.0 && r.height() > 10.0);
+    fn sys_with_everything() -> SysSnap {
+        SysSnap {
+            gpu: Some(Default::default()),
+            disks: vec![crate::sys::DiskSnap { mount: "C:".into(), total: 1000 << 30, free: 250 << 30 }, crate::sys::DiskSnap { mount: "D:".into(), total: 2000 << 30, free: 1 << 30 }],
+            battery: Some(Battery { pct: 80, plugged: false, secs_left: Some(7500) }),
+            ready: true,
+            ..SysSnap::default()
         }
     }
 
     #[test]
-    fn servers_rect_none_without_servers_or_in_card() {
-        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
+    fn hover_areas_sit_inside_the_widget() {
+        let (net, sys, ping) = (NetMonitor::new(), sys_with_everything(), PingState::default());
         let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[] };
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 200.0));
-        assert!(servers_rect(rect, &with_servers(Style::Card), &d).is_none());
-        let none = Settings { monitors: Vec::new(), ..with_servers(Style::Minimal) };
-        assert!(servers_rect(rect, &none, &d).is_none());
+        for style in Style::ALL {
+            let s = with_servers(style);
+            let rect = Rect::from_min_size(Pos2::ZERO, size(&s, &d));
+            let areas = hover_areas(rect, &s, &d);
+            for want in [Hover::Cpu, Hover::Ram, Hover::Gpu, Hover::Disk] {
+                assert!(areas.iter().any(|(h, _)| *h == want), "{style:?}: no {want:?}");
+            }
+            for (h, r) in &areas {
+                assert!(rect.expand(1.0).contains_rect(*r), "{style:?} {h:?}: {r:?} not in {rect:?}");
+                assert!(r.width() > 20.0 && r.height() > 10.0);
+                assert_eq!(hover_at(rect, &s, &d, r.center()).map(|(h, _)| h), Some(*h), "{style:?}");
+            }
+        }
     }
 
     #[test]
-    fn server_list_grows_with_servers() {
+    fn servers_popup_only_outside_the_card_style() {
+        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
+        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[] };
+        let has = |s: &Settings| {
+            let rect = Rect::from_min_size(Pos2::ZERO, size(s, &d));
+            hover_areas(rect, s, &d).iter().any(|(h, _)| *h == Hover::Servers)
+        };
+        assert!(has(&with_servers(Style::Minimal)) && has(&with_servers(Style::Strip)) && has(&with_servers(Style::Compact)));
+        assert!(!has(&with_servers(Style::Card)));
+        assert!(!has(&Settings { monitors: Vec::new(), ..with_servers(Style::Minimal) }));
+    }
+
+    #[test]
+    fn disk_and_battery_show_only_when_the_pc_has_them() {
+        let (net, ping) = (NetMonitor::new(), PingState::default());
+        let (bare, full) = (SysSnap::default(), sys_with_everything());
+        let s = Settings::default();
+        let rows = |sys: &SysSnap| line_items(&show(&s, &Data { net: &net, sys, ping: &ping, mons: &[] }));
+        assert!(!rows(&bare).contains(&Item::Disk) && !rows(&bare).contains(&Item::Battery));
+        assert!(rows(&full).contains(&Item::Disk) && rows(&full).contains(&Item::Battery));
+        let off = Settings { show_disk: false, show_battery: false, ..Settings::default() };
+        let hidden = line_items(&show(&off, &Data { net: &net, sys: &full, ping: &ping, mons: &[] }));
+        assert!(!hidden.contains(&Item::Disk) && !hidden.contains(&Item::Battery));
+    }
+
+    #[test]
+    fn disk_and_battery_values() {
+        let sys = sys_with_everything();
+        let pal = Settings::default().theme.palette();
+        let disk = item_val(Item::Disk, &sys, &pal);
+        assert_eq!(disk.pct, Some(75.0));
+        assert!(disk.detail.starts_with("250 GB"), "{}", disk.detail);
+        let bat = item_val(Item::Battery, &sys, &pal);
+        assert_eq!((bat.pct, bat.detail.as_str()), (Some(80.0), "2h 05m"));
+    }
+
+    #[test]
+    fn battery_detail_texts() {
+        crate::i18n::set(crate::i18n::Lang::En);
+        assert_eq!(battery_detail(&Battery { pct: 100, plugged: true, secs_left: None }), "full");
+        assert_eq!(battery_detail(&Battery { pct: 40, plugged: true, secs_left: None }), "charging");
+        assert_eq!(battery_detail(&Battery { pct: 40, plugged: false, secs_left: None }), "");
+        assert_eq!(battery_detail(&Battery { pct: 40, plugged: false, secs_left: Some(59) }), "0h 00m");
+    }
+
+    #[test]
+    fn size_strings() {
+        assert_eq!(size_str(512 << 20), "512 MB");
+        assert_eq!(size_str(3 << 29), "1.5 GB");
+        assert_eq!(size_str(931 << 30), "931 GB");
+        assert_eq!(size_str(2 << 40), "2.00 TB");
+    }
+
+    #[test]
+    fn popup_sizes() {
+        let sys = sys_with_everything();
         let one = with_servers(Style::Minimal);
         let mut two = one.clone();
         two.monitors.push(MonitorCfg { name: "b".into(), target: "b.example".into() });
-        assert!(server_list_size(&two).y > server_list_size(&one).y);
+        assert!(popup_size(&two, Hover::Servers, &sys).y > popup_size(&one, Hover::Servers, &sys).y);
+        // The list of programs keeps its height whatever is running.
+        assert_eq!(popup_size(&one, Hover::Cpu, &sys), popup_size(&one, Hover::Gpu, &SysSnap::default()));
+        assert!(popup_size(&one, Hover::Disk, &sys).y > popup_size(&one, Hover::Disk, &SysSnap::default()).y);
+        let big = Settings { scale: 2.0, ..one.clone() };
+        assert_eq!(popup_size(&big, Hover::Ram, &sys), popup_size(&one, Hover::Ram, &sys) * 2.0);
     }
 }

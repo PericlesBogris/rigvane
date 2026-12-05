@@ -225,7 +225,7 @@ mod imp {
                     return None;
                 }
                 let mut me = Self { adapter, key, query: query as isize, engine: 0, dedicated: 0, shared: 0, engines: Vec::new(), memory: None };
-                let mut add = |path: &str| {
+                let add = |path: &str| {
                     let mut c = std::mem::zeroed();
                     (PdhAddEnglishCounterW(query, w(path).as_ptr(), 0, &mut c) == 0).then_some(c as isize)
                 };

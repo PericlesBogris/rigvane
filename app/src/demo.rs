@@ -1,7 +1,8 @@
-//! `VitalPane.exe --demo <style> <theme> [--pos X,Y] [--scale S]`: a second,
+//! `VitalPane.exe --demo <style> <theme> [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers]`: a second,
 //! throw-away instance with sample servers, used for screenshots. It does not
 //! close the running VitalPane, touch its settings or autostart, or show a tray icon.
 
+use crate::overlay::Hover;
 use crate::probe::MonitorCfg;
 use crate::settings::{Anchor, Settings, Style, Theme};
 
@@ -14,6 +15,8 @@ pub struct Demo {
     /// Top-left corner in points; centered on the screen when absent.
     pub pos: Option<[f32; 2]>,
     pub scale: f32,
+    /// A popup to keep open, as if the pointer rested on that item.
+    pub hover: Option<Hover>,
 }
 
 /// `Some` when the arguments ask for demo mode. Names are matched
@@ -34,7 +37,15 @@ pub fn parse(args: &[String]) -> Option<Demo> {
         Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
     });
     let scale = value("--scale").and_then(|v| v.parse::<f32>().ok()).filter(|s| (0.5..=3.0).contains(s)).unwrap_or(1.0);
-    Some(Demo { style, theme, pos, scale })
+    let hover = value("--hover").and_then(|v| match v.to_ascii_lowercase().as_str() {
+        "cpu" => Some(Hover::Cpu),
+        "ram" => Some(Hover::Ram),
+        "gpu" => Some(Hover::Gpu),
+        "disk" => Some(Hover::Disk),
+        "servers" => Some(Hover::Servers),
+        _ => None,
+    });
+    Some(Demo { style, theme, pos, scale, hover })
 }
 
 pub fn settings(d: Demo) -> Settings {
@@ -83,6 +94,12 @@ mod tests {
         assert_eq!((d.style, d.theme), (Style::Card, Theme::Glass));
         let d = parse(&args(&["x", "--demo", "huge", "pink", "--scale", "99"])).unwrap();
         assert_eq!((d.style, d.theme, d.scale), (Style::Card, Theme::Glass, 1.0));
+    }
+    #[test]
+    fn reads_hover() {
+        let d = parse(&args(&["x", "--demo", "card", "glass", "--hover", "GPU"])).unwrap();
+        assert_eq!(d.hover, Some(Hover::Gpu));
+        assert_eq!(parse(&args(&["x", "--demo", "--hover", "moon"])).unwrap().hover, None);
     }
     #[test]
     fn reads_position_and_scale() {

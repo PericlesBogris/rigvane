@@ -50,8 +50,9 @@ whether your servers are up. Right on your desktop, from a single native exe.
 | | |
 |---|---|
 | **Network** | Live download and upload with a graph, session totals and peaks, MB/s or Mbps, adapter choice (virtual adapters skipped automatically) |
-| **System** | CPU, GPU (NVIDIA), RAM and VRAM usage |
-| **Temperatures** | CPU on AMD Ryzen through the optional VitalPane Sensor, GPU through the NVIDIA driver |
+| **System** | CPU, GPU (NVIDIA, AMD and Intel), RAM and VRAM usage, disk space and speed, battery on laptops |
+| **Who is using it** | Hover over CPU, RAM or GPU to see the five busiest programs; hover over the disk for every drive |
+| **Temperatures** | CPU on AMD Ryzen through the optional VitalPane Sensor, GPU on NVIDIA cards |
 | **Ping** | Latency graph and packet loss to any host |
 | **Servers & sites** | HTTP, TCP (`host:port`) and ping checks, notifications when a site goes down or comes back |
 | **Alerts** | High CPU or GPU temperature, high ping or packet loss |

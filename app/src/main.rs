@@ -45,6 +45,11 @@ struct App {
     s: Settings,
     applied: Option<Settings>,
     net: NetMonitor,
+    procs_wanted: Arc<std::sync::atomic::AtomicBool>,
+    /// The popup opened last; its window is kept between uses.
+    popup: Option<overlay::Hover>,
+    /// Demo mode: a popup kept open without the pointer.
+    demo_hover: Option<overlay::Hover>,
     sys: sys::Shared,
     sensor: sensor_client::SensorShared,
     sensor_probe: sensor_install::Probe,
@@ -194,7 +199,8 @@ impl App {
         });
         let sys_interval = Arc::new(std::sync::Mutex::new(s.interval_ms));
         let sensor = sensor_client::spawn();
-        let sys = sys::spawn(sys_interval.clone(), sensor.clone());
+        let procs_wanted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sys = sys::spawn(sys_interval.clone(), sensor.clone(), procs_wanted.clone());
         notify::init();
         std::thread::spawn(update::cleanup_old);
         let ping_target = Arc::new(Mutex::new(s.ping_target.clone()));
@@ -220,6 +226,9 @@ impl App {
             cpu_alarm: notify::Alarm::default(),
             gpu_alarm: notify::Alarm::default(),
             ping_alarm: notify::Alarm::default(),
+            procs_wanted,
+            popup: None,
+            demo_hover: demo.and_then(|d| d.hover),
             sys,
             sensor,
             sensor_probe: sensor_install::Probe::default(),
@@ -574,24 +583,37 @@ impl eframe::App for App {
         let data = overlay::Data { net: &self.net, sys: &self.snap, ping: &self.ping_snap, mons: &self.mon_snap };
         overlay::draw(ui.painter(), rect, &self.s, &data);
 
-        // Hovering the "SRV n/m" summary shows every server in a small popup,
-        // gone as soon as the pointer leaves it.
-        let srv = overlay::servers_rect(rect, &self.s, &data);
-        let hovering = match (srv, ctx.pointer_hover_pos()) {
-            (Some(r), Some(p)) => r.contains(p) && !self.s.click_through,
-            _ => false,
+        // Resting the pointer on an item shows a small popup with details (the
+        // servers, the busiest programs, the drives), gone when the pointer leaves.
+        let hover = match (self.demo_hover, ctx.pointer_hover_pos()) {
+            (Some(kind), _) => overlay::hover_areas(rect, &self.s, &data).into_iter().find(|(h, _)| *h == kind),
+            (None, Some(p)) if !self.s.click_through => overlay::hover_at(rect, &self.s, &data, p),
+            _ => None,
         };
-        if let (true, Some(r), Some(win)) = (hovering, srv, ctx.input(|i| i.viewport().outer_rect)) {
-            let list = overlay::server_list_size(&self.s);
-            let area = self.work_area(&ctx).unwrap_or(win.expand(list.x + list.y));
-            // Kept inside the work area: above the widget when there is room, otherwise below.
-            let x = (win.left() + r.left()).min(area.right() - list.x).max(area.left());
-            let y = if win.top() - list.y - 6.0 >= area.top() { win.top() - list.y - 6.0 } else { (win.bottom() + 6.0).min(area.bottom() - list.y) };
-            let (s, mons) = (self.s.clone(), self.mon_snap.clone());
+        self.procs_wanted.store(hover.is_some_and(|(h, _)| h.wants_programs()), std::sync::atomic::Ordering::Relaxed);
+        if let Some((h, _)) = hover {
+            self.popup = Some(h);
+        }
+        // Once opened, the popup's window stays alive and is parked off-screen
+        // between uses: creating it anew on every hover made it flash, and
+        // hiding and showing it would take the focus from the user's program.
+        if let (Some(kind), Some(win)) = (self.popup, ctx.input(|i| i.viewport().outer_rect)) {
+            let size = overlay::popup_size(&self.s, kind, &self.snap);
+            let pos = match hover {
+                Some((_, r)) => {
+                    let area = self.work_area(&ctx).unwrap_or(win.expand(size.x + size.y));
+                    // Kept inside the work area: above the widget when there is room, otherwise below.
+                    let x = (win.left() + r.left()).min(area.right() - size.x).max(area.left());
+                    let y = if win.top() - size.y - 6.0 >= area.top() { win.top() - size.y - 6.0 } else { (win.bottom() + 6.0).min(area.bottom() - size.y) };
+                    egui::pos2(x, y)
+                }
+                None => egui::pos2(-20000.0, -20000.0),
+            };
+            let shown = hover.is_some().then(|| (self.s.clone(), self.snap.clone(), self.mon_snap.clone()));
             ctx.show_viewport_immediate(
-                ViewportId::from_hash_of("vitalpane-servers"),
+                ViewportId::from_hash_of("vitalpane-popup"),
                 ViewportBuilder::default()
-                    .with_title("VitalPane · servers")
+                    .with_title("VitalPane · details")
                     .with_decorations(false)
                     .with_transparent(true)
                     .with_resizable(false)
@@ -600,9 +622,13 @@ impl eframe::App for App {
                     .with_always_on_top()
                     .with_mouse_passthrough(true)
                     .with_active(false)
-                    .with_inner_size(list)
-                    .with_position(egui::pos2(x, y)),
-                |ui, _class| overlay::draw_server_list(ui.painter(), ui.max_rect(), &s, &mons),
+                    .with_inner_size(size)
+                    .with_position(pos),
+                |ui, _class| {
+                    if let Some((s, snap, mons)) = &shown {
+                        overlay::draw_popup(ui.painter(), ui.max_rect(), s, kind, snap, mons);
+                    }
+                },
             );
         }
 

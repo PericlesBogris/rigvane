@@ -1,7 +1,9 @@
-//! CPU / RAM / GPU / temperature sampling on a background thread.
+//! CPU / RAM / GPU / disk / battery / temperature sampling on a background thread.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Default, Debug)]
 pub struct GpuSnap {
@@ -14,6 +16,43 @@ pub struct GpuSnap {
     pub fan: Option<u32>,
 }
 
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct DiskSnap {
+    /// "C:"
+    pub mount: String,
+    pub total: u64,
+    pub free: u64,
+}
+
+impl DiskSnap {
+    pub fn used_pct(&self) -> f32 {
+        if self.total == 0 {
+            0.0
+        } else {
+            (self.total - self.free.min(self.total)) as f32 / self.total as f32 * 100.0
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Battery {
+    pub pct: u8,
+    pub plugged: bool,
+    /// Time left on battery, when Windows has an estimate.
+    pub secs_left: Option<u32>,
+}
+
+/// The busiest programs, filled only while the widget asks for them.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Top {
+    /// Program name and percent of the whole CPU.
+    pub cpu: Vec<(String, f32)>,
+    /// Program name and bytes of memory.
+    pub ram: Vec<(String, u64)>,
+    /// Program name and percent of the GPU.
+    pub gpu: Vec<(String, f32)>,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct SysSnap {
     pub cpu_name: String,
@@ -23,23 +62,115 @@ pub struct SysSnap {
     pub ram_used: u64,
     pub ram_total: u64,
     pub gpu: Option<GpuSnap>,
+    pub disks: Vec<DiskSnap>,
+    /// Bytes per second over all disks.
+    pub disk_read: f64,
+    pub disk_write: f64,
+    pub battery: Option<Battery>,
+    pub top: Option<Top>,
     pub ready: bool,
 }
 
 pub type Shared = Arc<Mutex<SysSnap>>;
 
-pub fn spawn(interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::SensorShared) -> Shared {
+const TOP_N: usize = 5;
+
+/// "chrome.exe" → "chrome".
+pub fn clean_name(name: &str) -> String {
+    let n = name.trim();
+    match n.len().checked_sub(4) {
+        Some(i) if n.is_char_boundary(i) && n[i..].eq_ignore_ascii_case(".exe") => n[..i].to_string(),
+        _ => n.to_string(),
+    }
+}
+
+/// One process: name, percent of the whole CPU, bytes of memory.
+pub type Proc = (String, f32, u64);
+
+/// Programs by CPU, busiest first; processes of the same program are added up.
+pub fn top_cpu(procs: &[Proc], n: usize) -> Vec<(String, f32)> {
+    let mut by: HashMap<&str, f32> = HashMap::new();
+    for (name, cpu, _) in procs {
+        *by.entry(name).or_default() += cpu;
+    }
+    let mut v: Vec<(String, f32)> = by.into_iter().filter(|(_, c)| *c >= 0.05).map(|(k, c)| (k.to_string(), c.min(100.0))).collect();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(n);
+    v
+}
+
+/// Programs by memory, biggest first.
+pub fn top_ram(procs: &[Proc], n: usize) -> Vec<(String, u64)> {
+    let mut by: HashMap<&str, u64> = HashMap::new();
+    for (name, _, mem) in procs {
+        *by.entry(name).or_default() += mem;
+    }
+    let mut v: Vec<(String, u64)> = by.into_iter().filter(|(_, m)| *m > 0).map(|(k, m)| (k.to_string(), m)).collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(n);
+    v
+}
+
+/// GPU users by program name. `names`: pid → program.
+pub fn top_gpu(pids: &[(u32, f32)], names: &HashMap<u32, String>, n: usize) -> Vec<(String, f32)> {
+    let mut by: HashMap<String, f32> = HashMap::new();
+    for (pid, pct) in pids {
+        let name = names.get(pid).cloned().unwrap_or_else(|| format!("PID {pid}"));
+        *by.entry(name).or_default() += pct;
+    }
+    let mut v: Vec<(String, f32)> = by.into_iter().map(|(k, p)| (k, p.min(100.0))).collect();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(n);
+    v
+}
+
+/// From the fields of Windows' SYSTEM_POWER_STATUS. None on a PC without a battery.
+pub fn battery_from(ac_line: u8, flag: u8, percent: u8, secs_left: u32) -> Option<Battery> {
+    const NO_BATTERY: u8 = 128;
+    if flag == 255 || flag & NO_BATTERY != 0 || percent > 100 {
+        return None;
+    }
+    let plugged = ac_line == 1;
+    Some(Battery { pct: percent, plugged, secs_left: (!plugged && secs_left != u32::MAX).then_some(secs_left) })
+}
+
+#[cfg(windows)]
+fn battery() -> Option<Battery> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut st: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    if unsafe { GetSystemPowerStatus(&mut st) } == 0 {
+        return None;
+    }
+    battery_from(st.ACLineStatus, st.BatteryFlag, st.BatteryLifePercent, st.BatteryLifeTime)
+}
+
+#[cfg(not(windows))]
+fn battery() -> Option<Battery> {
+    None
+}
+
+/// The disk shown in the widget: the one Windows is on, else the first.
+pub fn main_disk<'a>(disks: &'a [DiskSnap], system_drive: &str) -> Option<&'a DiskSnap> {
+    disks.iter().find(|d| d.mount.eq_ignore_ascii_case(system_drive)).or_else(|| disks.first())
+}
+
+pub fn system_drive() -> String {
+    std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
+}
+
+/// `procs`: set while the widget shows the list of busiest programs.
+pub fn spawn(interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::SensorShared, procs: Arc<AtomicBool>) -> Shared {
     let shared: Shared = Arc::new(Mutex::new(SysSnap::default()));
     let out = shared.clone();
     std::thread::Builder::new()
         .name("vitalpane-sys".into())
-        .spawn(move || run(out, interval, sensor))
+        .spawn(move || run(out, interval, sensor, procs))
         .ok();
     shared
 }
 
-fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::SensorShared) {
-    use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::SensorShared, procs: Arc<AtomicBool>) {
+    use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
     let Ok(mut sys) = System::new_with_specifics(
         RefreshKind::nothing()
@@ -53,14 +184,36 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
         .first()
         .map(|c| c.brand().trim().to_string())
         .unwrap_or_default();
+    let cores = sys.cpus().len().max(1) as f32;
+    let refresh_procs = |sys: &mut System| {
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cpu().with_memory());
+    };
 
     let mut gpu = crate::gpu::Gpu::new();
     let mut temps = temp::CpuTemp::new();
+    let mut disks = Disks::new_with_refreshed_list().ok();
+    let mut disk_io: Option<(u64, u64, Instant)> = None;
+    let (mut disk_read, mut disk_write) = (0.0, 0.0);
+    let mut disk_snaps: Vec<DiskSnap> = Vec::new();
+    let mut procs_on = false;
     let mut n: u64 = 0;
 
     loop {
         let ms = (*interval.lock().unwrap()).clamp(500, 5000);
-        std::thread::sleep(Duration::from_millis(ms));
+        let until = Instant::now() + Duration::from_millis(ms);
+        // Sleep in short steps so the list of programs starts as soon as it is asked for.
+        loop {
+            let want = procs.load(Ordering::Relaxed);
+            if want && !procs_on {
+                refresh_procs(&mut sys); // first sample: CPU use needs two
+            }
+            procs_on = want;
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(100)));
+        }
         sys.refresh_cpu_usage();
         sys.refresh_memory();
 
@@ -79,7 +232,53 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
                 (temps.value, temps.source)
             }
         };
+
+        // Disks: every 2nd sample (free space moves slowly; speeds are averaged in between).
+        if let (true, Some(disks)) = (n % 2 == 0, disks.as_mut()) {
+            disks.refresh(true);
+            disk_snaps = disks
+                .iter()
+                .filter(|d| d.total_space() > 0)
+                .map(|d| DiskSnap {
+                    mount: d.mount_point().to_string_lossy().trim_end_matches(['\\', '/']).to_string(),
+                    total: d.total_space(),
+                    free: d.available_space(),
+                })
+                .collect();
+            let (r, w) = disks.iter().fold((0u64, 0u64), |(r, w), d| {
+                let u = d.usage();
+                (r + u.total_read_bytes, w + u.total_written_bytes)
+            });
+            let now = Instant::now();
+            if let Some((r0, w0, at)) = disk_io {
+                let secs = now.duration_since(at).as_secs_f64().max(0.1);
+                disk_read = r.saturating_sub(r0) as f64 / secs;
+                disk_write = w.saturating_sub(w0) as f64 / secs;
+            }
+            disk_io = Some((r, w, now));
+        }
         n += 1;
+
+        let gpu_snap = gpu.as_mut().and_then(|g| g.sample(procs_on));
+        let top = procs_on.then(|| {
+            refresh_procs(&mut sys);
+            let mut names: HashMap<u32, String> = HashMap::new();
+            let list: Vec<Proc> = sys
+                .processes()
+                .iter()
+                .filter(|(pid, _)| pid.as_u32() != 0)
+                .map(|(pid, p)| {
+                    let name = clean_name(&p.name().to_string_lossy());
+                    names.insert(pid.as_u32(), name.clone());
+                    (name, p.cpu_usage() / cores, p.memory())
+                })
+                .collect();
+            Top {
+                cpu: top_cpu(&list, TOP_N),
+                ram: top_ram(&list, TOP_N),
+                gpu: top_gpu(&gpu.as_ref().map(|g| g.top(TOP_N * 3)).unwrap_or_default(), &names, TOP_N),
+            }
+        });
 
         let snap = SysSnap {
             cpu_name: cpu_name.clone(),
@@ -88,7 +287,12 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
             cpu_temp_source,
             ram_used: sys.used_memory(),
             ram_total: sys.total_memory(),
-            gpu: gpu.as_mut().and_then(|g| g.sample(false)),
+            gpu: gpu_snap,
+            disks: disk_snaps.clone(),
+            disk_read,
+            disk_write,
+            battery: battery(),
+            top,
             ready: true,
         };
         *out.lock().unwrap() = snap;
@@ -197,5 +401,64 @@ mod temp {
             Self { value: None, source: "—" }
         }
         pub fn refresh(&mut self) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn procs() -> Vec<Proc> {
+        vec![
+            ("chrome".into(), 3.0, 500),
+            ("chrome".into(), 4.5, 700),
+            ("game".into(), 40.0, 4000),
+            ("idle-ish".into(), 0.0, 10),
+            ("code".into(), 2.0, 900),
+        ]
+    }
+
+    #[test]
+    fn clean_name_drops_exe() {
+        assert_eq!(clean_name("chrome.exe"), "chrome");
+        assert_eq!(clean_name("Code.EXE"), "Code");
+        assert_eq!(clean_name("System"), "System");
+        assert_eq!(clean_name(".exe"), "");
+        assert_eq!(clean_name("αβγ"), "αβγ");
+    }
+    #[test]
+    fn top_cpu_adds_up_a_program_and_skips_idle_ones() {
+        assert_eq!(top_cpu(&procs(), 5), vec![("game".to_string(), 40.0), ("chrome".to_string(), 7.5), ("code".to_string(), 2.0)]);
+        assert_eq!(top_cpu(&procs(), 1).len(), 1);
+    }
+    #[test]
+    fn top_ram_adds_up_a_program() {
+        assert_eq!(top_ram(&procs(), 2), vec![("game".to_string(), 4000), ("chrome".to_string(), 1200)]);
+    }
+    #[test]
+    fn top_gpu_uses_names_and_falls_back_to_the_pid() {
+        let names: HashMap<u32, String> = [(1, "game".to_string()), (2, "game".to_string())].into();
+        assert_eq!(top_gpu(&[(1, 30.0), (2, 5.0), (9, 10.0)], &names, 5), vec![("game".to_string(), 35.0), ("PID 9".to_string(), 10.0)]);
+    }
+    #[test]
+    fn battery_none_on_a_desktop() {
+        assert_eq!(battery_from(1, 128, 255, u32::MAX), None);
+        assert_eq!(battery_from(1, 255, 255, u32::MAX), None);
+    }
+    #[test]
+    fn battery_on_a_laptop() {
+        assert_eq!(battery_from(0, 0, 73, 5400), Some(Battery { pct: 73, plugged: false, secs_left: Some(5400) }));
+        assert_eq!(battery_from(0, 0, 73, u32::MAX), Some(Battery { pct: 73, plugged: false, secs_left: None }));
+        assert_eq!(battery_from(1, 8, 100, u32::MAX), Some(Battery { pct: 100, plugged: true, secs_left: None }));
+    }
+    #[test]
+    fn main_disk_is_the_system_drive() {
+        let d = |m: &str| DiskSnap { mount: m.into(), total: 100, free: 25 };
+        let list = [d("D:"), d("C:")];
+        assert_eq!(main_disk(&list, "c:").unwrap().mount, "C:");
+        assert_eq!(main_disk(&list, "X:").unwrap().mount, "D:");
+        assert!(main_disk(&[], "C:").is_none());
+        assert_eq!(d("C:").used_pct(), 75.0);
+        assert_eq!(DiskSnap::default().used_pct(), 0.0);
     }
 }

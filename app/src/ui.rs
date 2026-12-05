@@ -706,6 +706,7 @@ fn page_position(ui: &mut Ui, s: &mut Settings) {
 
 fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
     let has_gpu = live.snap.gpu.is_some();
+    let has_battery = live.snap.battery.is_some();
     group(ui, t("Network", "Δίκτυο"));
     row(ui, t("Network speed", "Ταχύτητα δικτύου"), Some(t("Live download and upload, with a graph.", "Download και upload σε πραγματικό χρόνο, με γράφημα.")), |ui| {
         toggle(ui, &mut s.show_net);
@@ -721,7 +722,7 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
     row(ui, "CPU", Some(t("Processor usage.", "Χρήση επεξεργαστή.")), |ui| {
         toggle(ui, &mut s.show_cpu);
     });
-    row(ui, "GPU", Some(if has_gpu { t("Graphics card usage and power draw.", "Χρήση κάρτας γραφικών και κατανάλωση.") } else { t("No NVIDIA card found.", "Δεν βρέθηκε κάρτα NVIDIA.") }), |ui| {
+    row(ui, "GPU", Some(if has_gpu { t("Graphics card usage and power draw.", "Χρήση κάρτας γραφικών και κατανάλωση.") } else { t("No graphics card found.", "Δεν βρέθηκε κάρτα γραφικών.") }), |ui| {
         ui.add_enabled_ui(has_gpu, |ui| {
             toggle(ui, &mut s.show_gpu);
         });
@@ -732,6 +733,14 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
     row(ui, "VRAM", Some(t("Graphics card memory (in the Card style).", "Μνήμη της κάρτας γραφικών (στο στυλ Card).")), |ui| {
         ui.add_enabled_ui(has_gpu, |ui| {
             toggle(ui, &mut s.show_vram);
+        });
+    });
+    row(ui, t("Disk", "Δίσκος"), Some(t("How full the Windows drive is. Hover over it for every drive and the read and write speed.", "Πόσο γεμάτος είναι ο δίσκος των Windows. Με τον κέρσορα από πάνω βλέπεις όλους τους δίσκους και την ταχύτητα ανάγνωσης και εγγραφής.")), |ui| {
+        toggle(ui, &mut s.show_disk);
+    });
+    row(ui, t("Battery", "Μπαταρία"), Some(if has_battery { t("Charge and time left.", "Φόρτιση και χρόνος που απομένει.") } else { t("This PC has no battery.", "Αυτό το PC δεν έχει μπαταρία.") }), |ui| {
+        ui.add_enabled_ui(has_battery, |ui| {
+            toggle(ui, &mut s.show_battery);
         });
     });
     row(ui, t("Temperatures", "Θερμοκρασίες"), Some(t("Next to CPU and GPU. Yellow from 70°C, red from 82°C.", "Δίπλα σε CPU και GPU. Κίτρινο από 70°C, κόκκινο από 82°C.")), |ui| {
