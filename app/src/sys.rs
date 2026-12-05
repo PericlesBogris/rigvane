@@ -54,7 +54,7 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
         .map(|c| c.brand().trim().to_string())
         .unwrap_or_default();
 
-    let gpu = gpu::Gpu::new();
+    let mut gpu = crate::gpu::Gpu::new();
     let mut temps = temp::CpuTemp::new();
     let mut n: u64 = 0;
 
@@ -88,59 +88,10 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
             cpu_temp_source,
             ram_used: sys.used_memory(),
             ram_total: sys.total_memory(),
-            gpu: gpu.as_ref().and_then(|g| g.sample()),
+            gpu: gpu.as_mut().and_then(|g| g.sample(false)),
             ready: true,
         };
         *out.lock().unwrap() = snap;
-    }
-}
-
-// ---------------------------------------------------------------- GPU (NVIDIA)
-
-#[cfg(windows)]
-mod gpu {
-    use super::GpuSnap;
-    use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
-    use nvml_wrapper::Nvml;
-
-    pub struct Gpu {
-        nvml: Nvml,
-        name: String,
-    }
-
-    impl Gpu {
-        pub fn new() -> Option<Self> {
-            let nvml = Nvml::init().ok()?;
-            let name = nvml.device_by_index(0).ok()?.name().unwrap_or_default();
-            Some(Self { nvml, name: name.replace("NVIDIA ", "").replace("GeForce ", "") })
-        }
-        pub fn sample(&self) -> Option<GpuSnap> {
-            let d = self.nvml.device_by_index(0).ok()?;
-            let mem = d.memory_info().ok();
-            Some(GpuSnap {
-                name: self.name.clone(),
-                usage: d.utilization_rates().map(|u| u.gpu as f32).unwrap_or(0.0),
-                temp: d.temperature(TemperatureSensor::Gpu).ok().map(|t| t as f32),
-                vram_used: mem.as_ref().map(|m| m.used).unwrap_or(0),
-                vram_total: mem.as_ref().map(|m| m.total).unwrap_or(0),
-                power_w: d.power_usage().ok().map(|mw| mw as f32 / 1000.0),
-                fan: d.fan_speed(0).ok(),
-            })
-        }
-    }
-}
-
-#[cfg(not(windows))]
-mod gpu {
-    use super::GpuSnap;
-    pub struct Gpu;
-    impl Gpu {
-        pub fn new() -> Option<Self> {
-            None
-        }
-        pub fn sample(&self) -> Option<GpuSnap> {
-            None
-        }
     }
 }
 

@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod demo;
+mod gpu;
 mod i18n;
 mod migrate;
 mod net;
