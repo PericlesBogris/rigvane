@@ -172,7 +172,8 @@ pub fn rate_ceiling(max: f32, units: Units) -> f32 {
             while max / scale >= 1024.0 && scale < 1024f32.powi(3) {
                 scale *= 1024.0;
             }
-            crate::history::nice_ceiling(max / scale) * scale
+            // 1000–1023 KB tops out at 1 MB, not at "2000 KB".
+            crate::history::nice_ceiling(max / scale).min(1024.0) * scale
         }
     }
 }
@@ -211,6 +212,7 @@ mod tests {
         assert_eq!(rate_ceiling(40.2 * mb, Units::Bytes), 50.0 * mb);
         assert_eq!(rate_ceiling(600.0 * 1024.0, Units::Bytes), 1000.0 * 1024.0);
         assert_eq!(rate_ceiling(0.0, Units::Bytes), 1.0);
+        assert_eq!(rate_ceiling(1010.0 * 1024.0, Units::Bytes), mb);
         // 30 Mbit/s is 3.75e6 bytes per second; the top is 50 Mbit/s
         assert_eq!(rate_ceiling(3.75e6, Units::Bits), 50e6 / 8.0);
     }

@@ -48,8 +48,9 @@ struct App {
     applied: Option<Settings>,
     net: NetMonitor,
     history: history::History,
-    /// History time zero.
     started: Instant,
+    /// History time at `started` (the demo begins with an hour of samples).
+    history_t0: f64,
     procs_wanted: Arc<std::sync::atomic::AtomicBool>,
     /// The popup opened last; its window is kept between uses.
     popup: Option<overlay::Hover>,
@@ -222,13 +223,15 @@ impl App {
         }));
         let mons = probe::spawn_monitors(mon_cfg.clone());
         // The demo starts with an hour of sample history, for screenshots of the History page.
-        let (history, started) = match demo {
-            Some(_) => (history::History::sample_hour(), Instant::now() - Duration::from_secs(3600)),
-            None => (history::History::default(), Instant::now()),
+        let (history, history_t0) = match demo {
+            Some(_) => (history::History::sample_hour(), 3600.0),
+            None => (history::History::default(), 0.0),
         };
+        let started = Instant::now();
         Self {
             history,
             started,
+            history_t0,
             ping_target,
             ping,
             ping_snap: probe::PingState::default(),
@@ -583,7 +586,7 @@ impl eframe::App for App {
             let ready = self.snap.ready;
             let gpu = self.snap.gpu.as_ref();
             self.history.push(
-                self.started.elapsed().as_secs_f64(),
+                self.history_t0 + self.started.elapsed().as_secs_f64(),
                 [
                     Some(self.net.down as f32),
                     Some(self.net.up as f32),
@@ -722,7 +725,7 @@ impl eframe::App for App {
             };
             let live = ui::Live {
                 history: &self.history,
-                now: self.started.elapsed().as_secs_f64(),
+                now: self.history_t0 + self.started.elapsed().as_secs_f64(),
                 net: &self.net,
                 snap: &self.snap,
                 ping: &self.ping_snap,

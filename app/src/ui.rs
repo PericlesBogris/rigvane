@@ -776,8 +776,8 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
     });
 
     group(ui, t("Order", "Σειρά"));
-    let builtin: &[Metric] = if s.style == Style::Card { &Metric::CARD } else { &Metric::LINE };
-    let list = s.ordered(builtin);
+    let card = s.style == Style::Card;
+    let list: Vec<Metric> = s.movable(card);
     let mut moved = None;
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -797,15 +797,25 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
         }
     });
     if let Some((m, up)) = moved {
-        s.move_metric(builtin, m, up);
+        s.move_metric(card, m, up);
     }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        if ui.add_enabled(!s.order.is_empty(), egui::Button::new(t("Back to the built-in order", "Επαναφορά της αρχικής σειράς"))).clicked() {
-            s.order.clear();
+        let own = if card { &mut s.order_card } else { &mut s.order };
+        if ui.add_enabled(!own.is_empty(), egui::Button::new(t("Back to the built-in order", "Επαναφορά της αρχικής σειράς"))).clicked() {
+            own.clear();
         }
     });
-    note(ui, ic::INFO, SUB, t("In the Card style the network graph stays on top and the servers at the bottom; the order moves the tiles. VRAM has a tile only in Card.", "Στο στυλ Card το γράφημα δικτύου μένει πάνω και οι servers κάτω· η σειρά αλλάζει τα πλακίδια. Το VRAM έχει πλακίδιο μόνο στο Card."));
+    note(
+        ui,
+        ic::INFO,
+        SUB,
+        if card {
+            t("This is the order of the tiles in the Card style, the one you use now. The network graph stays on top and the servers at the bottom. The other styles keep their own order.", "Αυτή είναι η σειρά των πλακιδίων στο στυλ Card, που χρησιμοποιείς τώρα. Το γράφημα δικτύου μένει πάνω και οι servers κάτω. Τα άλλα στυλ έχουν τη δική τους σειρά.")
+        } else {
+            t("This is the order in the Minimal, Compact and Strip styles. The Card style keeps its own order of tiles; switch to it to change that one.", "Αυτή είναι η σειρά στα στυλ Minimal, Compact και Strip. Το στυλ Card έχει τη δική του σειρά πλακιδίων· άλλαξε σε αυτό για να τη ρυθμίσεις.")
+        },
+    );
 
     group(ui, t("Your system", "Το σύστημά σου"));
     card_frame().show(ui, |ui| {

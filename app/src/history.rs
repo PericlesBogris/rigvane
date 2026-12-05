@@ -101,21 +101,40 @@ impl History {
     }
 
     /// The series over the last `range` seconds before `now`, as `n` columns
-    /// from oldest to newest. A column with no reading is `None`.
+    /// from oldest to newest. A column with no reading is `None`. The last
+    /// column holds the bucket still being filled, so the graph reaches "now";
+    /// columns are counted in whole buckets back from it, so a sample never
+    /// jumps between two columns from one frame to the next.
     pub fn columns(&self, s: Series, now: f64, range: f64, n: usize) -> Vec<Option<f32>> {
         let mut sum = vec![0.0f64; n];
         let mut count = vec![0u32; n];
-        let start = now - range;
-        for smp in self.samples.iter().rev() {
-            if smp.t < start {
-                break;
+        if n == 0 || !(range > 0.0) {
+            return vec![None; n];
+        }
+        let newest = (now / BUCKET_S).max(0.0) as u64;
+        let per_col = range / n as f64;
+        let mut add = |bucket: u64, x: f32| {
+            let back = (newest.saturating_sub(bucket) as f64 * BUCKET_S / per_col) as usize;
+            if bucket <= newest && back < n {
+                sum[n - 1 - back] += x as f64;
+                count[n - 1 - back] += 1;
             }
-            let Some(x) = smp.v[s as usize] else { continue };
-            let col = (((smp.t - start) / range) * n as f64) as usize;
-            let col = col.min(n.saturating_sub(1));
-            if n > 0 {
-                sum[col] += x as f64;
-                count[col] += 1;
+            back < n
+        };
+        let i = s as usize;
+        if let Some(b) = self.bucket.filter(|_| self.count[i] > 0) {
+            add(b, (self.sum[i] / self.count[i] as f64) as f32);
+        }
+        for smp in self.samples.iter().rev() {
+            let bucket = (smp.t / BUCKET_S).round() as u64;
+            match smp.v[i] {
+                Some(x) => {
+                    if !add(bucket, x) {
+                        break;
+                    }
+                }
+                None if newest.saturating_sub(bucket) as f64 * BUCKET_S >= range => break,
+                None => {}
             }
         }
         (0..n).map(|i| (count[i] > 0).then(|| (sum[i] / count[i] as f64) as f32)).collect()
@@ -158,7 +177,29 @@ mod tests {
         assert_eq!(h.len(), 0); // the bucket is still open
         h.push(5.0, only(Series::Cpu, 50.0));
         assert_eq!(h.len(), 1);
-        assert_eq!(h.columns(Series::Cpu, 5.0, 5.0, 1), vec![Some(20.0)]);
+        assert_eq!(h.columns(Series::Cpu, 5.0, 10.0, 2), vec![Some(20.0), Some(50.0)]);
+    }
+
+    #[test]
+    fn the_bucket_still_being_filled_is_the_last_column() {
+        let mut h = History::default();
+        h.push(0.0, only(Series::Cpu, 10.0));
+        h.push(2.0, only(Series::Cpu, 30.0));
+        assert_eq!(h.columns(Series::Cpu, 3.0, 300.0, 60).last(), Some(&Some(20.0)));
+    }
+
+    #[test]
+    fn at_five_minutes_every_stored_sample_has_its_own_column() {
+        let mut h = History::default();
+        for i in 0..200 {
+            h.push(i as f64 * BUCKET_S + 0.3, only(Series::Ram, i as f32));
+        }
+        // whatever the moment inside the bucket, no column is empty and none holds two samples
+        for late in [0.31, 1.7, 4.99] {
+            let cols = h.columns(Series::Ram, 199.0 * BUCKET_S + late, 300.0, 60);
+            let want: Vec<Option<f32>> = (140..200).map(|i| Some(i as f32)).collect();
+            assert_eq!(cols, want);
+        }
     }
 
     #[test]
@@ -169,8 +210,8 @@ mod tests {
         h.push(2.0, only(Series::Ping, f32::NAN));
         h.push(6.0, [None; N]);
         h.push(11.0, [None; N]);
-        assert_eq!(h.columns(Series::Ping, 10.0, 10.0, 2), vec![Some(40.0), None]);
-        assert_eq!(h.columns(Series::CpuTemp, 10.0, 10.0, 2), vec![None, None]);
+        assert_eq!(h.columns(Series::Ping, 11.0, 15.0, 3), vec![Some(40.0), None, None]);
+        assert_eq!(h.columns(Series::CpuTemp, 11.0, 15.0, 3), vec![None, None, None]);
     }
 
     #[test]
@@ -188,10 +229,11 @@ mod tests {
         for i in 0..=20 {
             h.push(i as f64 * BUCKET_S, only(Series::Down, i as f32));
         }
-        // samples at t = 0, 5, …, 95 with values 0..=19; the last 20 s are t = 80..95
-        assert_eq!(h.columns(Series::Down, 100.0, 20.0, 4), vec![Some(16.0), Some(17.0), Some(18.0), Some(19.0)]);
-        assert_eq!(h.columns(Series::Down, 100.0, 20.0, 2), vec![Some(16.5), Some(18.5)]);
+        // buckets 0..=20 hold the values 0..=20 (the last one still open); 20 s is the newest four
+        assert_eq!(h.columns(Series::Down, 100.0, 20.0, 4), vec![Some(17.0), Some(18.0), Some(19.0), Some(20.0)]);
+        assert_eq!(h.columns(Series::Down, 100.0, 20.0, 2), vec![Some(17.5), Some(19.5)]);
         assert!(h.columns(Series::Down, 100.0, 20.0, 0).is_empty());
+        assert_eq!(h.columns(Series::Down, 100.0, 0.0, 2), vec![None, None]);
     }
 
     #[test]

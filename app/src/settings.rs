@@ -242,6 +242,16 @@ impl Metric {
     /// Built-in order of the Card style (ping sits with the tiles, after the hardware).
     pub const CARD: [Metric; 9] =
         [Metric::Net, Metric::Cpu, Metric::Gpu, Metric::Ram, Metric::Vram, Metric::Disk, Metric::Battery, Metric::Ping, Metric::Servers];
+    /// Whether the user's order can move it: in the Card style only the tiles
+    /// move (the network block and the servers have fixed places); the other
+    /// styles have no VRAM.
+    pub fn has_slot(self, card: bool) -> bool {
+        match self {
+            Metric::Net | Metric::Servers => !card,
+            Metric::Vram => card,
+            _ => true,
+        }
+    }
     pub fn name(self) -> &'static str {
         match self {
             Metric::Net => t("Network speed", "Ταχύτητα δικτύου"),
@@ -267,8 +277,10 @@ pub struct Settings {
     pub custom_colors: bool,
     pub accent: [u8; 3],
     pub accent2: [u8; 3],
-    /// The user's own order; empty means the built-in order of each style.
+    /// The user's own order in the Minimal, Compact and Strip styles; empty means the built-in one.
     pub order: Vec<Metric>,
+    /// The user's own order of the Card tiles; empty means the built-in one.
+    pub order_card: Vec<Metric>,
     pub anchor: Anchor,
     pub custom_pos: Option<[f32; 2]>,
     pub margin: f32,
@@ -322,6 +334,7 @@ impl Default for Settings {
             accent: [79, 195, 247],
             accent2: [255, 138, 101],
             order: Vec::new(),
+            order_card: Vec::new(),
             anchor: Anchor::BottomRight,
             custom_pos: None,
             margin: 14.0,
@@ -374,25 +387,31 @@ impl Settings {
         }
         pal
     }
-    /// The order to draw in: the user's, with anything it leaves out added in the built-in order.
-    pub fn ordered(&self, builtin: &[Metric]) -> Vec<Metric> {
+    /// The order to draw in, for the Card style or for the others: the user's,
+    /// with anything it leaves out added in the built-in order.
+    pub fn ordered(&self, card: bool) -> Vec<Metric> {
+        let (own, builtin): (&[Metric], &[Metric]) = if card { (&self.order_card, &Metric::CARD) } else { (&self.order, &Metric::LINE) };
         let mut v: Vec<Metric> = Vec::new();
-        for m in self.order.iter().chain(builtin) {
+        for m in own.iter().chain(builtin) {
             if !v.contains(m) {
                 v.push(*m);
             }
         }
         v
     }
-    /// Move a metric one place up or down in the user's order, starting it from `builtin`.
-    pub fn move_metric(&mut self, builtin: &[Metric], m: Metric, up: bool) {
-        let mut v = self.ordered(builtin);
-        if let Some(i) = v.iter().position(|x| *x == m) {
-            let j = if up { i.checked_sub(1) } else { Some(i + 1).filter(|j| *j < v.len()) };
-            if let Some(j) = j {
-                v.swap(i, j);
-                self.order = v;
-            }
+    /// What the user can reorder in that style, in the current order.
+    pub fn movable(&self, card: bool) -> Vec<Metric> {
+        self.ordered(card).into_iter().filter(|m| m.has_slot(card)).collect()
+    }
+    /// Move a metric one place up or down among the ones that style can reorder.
+    pub fn move_metric(&mut self, card: bool, m: Metric, up: bool) {
+        let list = self.movable(card);
+        let Some(i) = list.iter().position(|x| *x == m) else { return };
+        let Some(other) = (if up { i.checked_sub(1) } else { Some(i + 1) }).and_then(|j| list.get(j)) else { return };
+        let mut v = self.ordered(card);
+        if let (Some(a), Some(b)) = (v.iter().position(|x| *x == m), v.iter().position(|x| x == other)) {
+            v.swap(a, b);
+            *(if card { &mut self.order_card } else { &mut self.order }) = v;
         }
     }
 }
@@ -416,29 +435,51 @@ mod tests {
     }
     #[test]
     fn order_defaults_to_the_built_in_one() {
-        assert_eq!(Settings::default().ordered(&Metric::CARD), Metric::CARD.to_vec());
+        assert_eq!(Settings::default().ordered(true), Metric::CARD.to_vec());
+        assert_eq!(Settings::default().ordered(false), Metric::LINE.to_vec());
+    }
+    #[test]
+    fn each_style_family_keeps_its_own_order() {
+        let mut s = Settings::default();
+        s.move_metric(true, Metric::Ram, true);
+        assert_eq!(&s.ordered(true)[1..4], &[Metric::Cpu, Metric::Ram, Metric::Gpu]);
+        // the other styles are untouched: ping is still right after the network
+        assert_eq!(s.ordered(false), Metric::LINE.to_vec());
+    }
+    #[test]
+    fn a_move_always_changes_what_the_user_sees() {
+        let mut s = Settings::default();
+        // in Card, CPU is the first tile: nothing above it to swap with (the network block is fixed)
+        assert_eq!(s.movable(true)[0], Metric::Cpu);
+        s.move_metric(true, Metric::Cpu, true);
+        assert!(s.order_card.is_empty());
+        // in the other styles RAM jumps over the VRAM that they do not show
+        s.move_metric(false, Metric::Ram, false);
+        let line = s.movable(false);
+        assert!(!line.contains(&Metric::Vram));
+        assert_eq!(&line[3..6], &[Metric::Gpu, Metric::Disk, Metric::Ram]);
     }
     #[test]
     fn a_partial_or_repeated_order_still_lists_everything_once() {
         let s = Settings { order: vec![Metric::Ram, Metric::Ram, Metric::Net], ..Settings::default() };
-        let v = s.ordered(&Metric::LINE);
+        let v = s.ordered(false);
         assert_eq!(v.len(), 9);
         assert_eq!(&v[..3], &[Metric::Ram, Metric::Net, Metric::Ping]);
     }
     #[test]
     fn moving_a_metric_swaps_it_with_its_neighbour() {
         let mut s = Settings::default();
-        s.move_metric(&Metric::LINE, Metric::Cpu, true);
+        s.move_metric(false, Metric::Cpu, true);
         assert_eq!(&s.order[..3], &[Metric::Net, Metric::Cpu, Metric::Ping]);
-        s.move_metric(&Metric::LINE, Metric::Net, true); // already first
+        s.move_metric(false, Metric::Net, true); // already first
         assert_eq!(s.order[0], Metric::Net);
-        s.move_metric(&Metric::LINE, Metric::Servers, false); // already last
+        s.move_metric(false, Metric::Servers, false); // already last
         assert_eq!(s.order[8], Metric::Servers);
     }
     #[test]
     fn old_settings_without_the_new_fields_still_load() {
         let old: Settings = serde_json::from_str(r#"{"theme":"Neon"}"#).unwrap();
-        assert!(old.order.is_empty() && !old.custom_colors);
+        assert!(old.order.is_empty() && old.order_card.is_empty() && !old.custom_colors);
     }
     #[test]
     fn defaults_have_no_personal_monitors() {

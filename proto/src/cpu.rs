@@ -13,14 +13,15 @@ pub fn decode_family_model(eax: u32) -> (u32, u32) {
 pub enum CpuKind {
     /// AMD family 17h to 1Ah, through the AMDFamily17 module.
     Amd17,
-    /// Intel Core and newer (family 6 and up), through the IntelMSR module.
+    /// Intel Core and newer (family 6, and 18 and up), through the IntelMSR module.
     Intel,
 }
 
 pub fn cpu_kind(vendor: &str, family: u32) -> Option<CpuKind> {
     match vendor {
         "AuthenticAMD" if (0x17..=0x1A).contains(&family) => Some(CpuKind::Amd17),
-        "GenuineIntel" if family >= 6 => Some(CpuKind::Intel),
+        // Family 15 (Pentium 4) has no digital temperature sensor.
+        "GenuineIntel" if family == 6 || family >= 0x12 => Some(CpuKind::Intel),
         _ => None,
     }
 }
@@ -117,6 +118,7 @@ mod tests {
         assert_eq!(cpu_kind("GenuineIntel", 6), Some(CpuKind::Intel));
         assert_eq!(cpu_kind("GenuineIntel", 0x13), Some(CpuKind::Intel));
         assert_eq!(cpu_kind("GenuineIntel", 5), None);
+        assert_eq!(cpu_kind("GenuineIntel", 15), None);
     }
     #[test]
     fn intel_tjmax_from_the_target_register() {

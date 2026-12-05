@@ -147,8 +147,8 @@ fn show(s: &Settings, d: &Data) -> Show {
         battery: s.show_battery && d.sys.battery.is_some(),
         temps: s.show_temps,
         servers: s.show_monitors && !s.monitors.is_empty(),
-        line: s.ordered(&Metric::LINE),
-        card: s.ordered(&Metric::CARD),
+        line: s.ordered(false),
+        card: s.ordered(true),
     };
     if !(sh.net || sh.cpu || sh.gpu || sh.ram || sh.disk || sh.battery || sh.ping || sh.servers) {
         sh.net = true; // never render an empty widget
@@ -1083,10 +1083,10 @@ mod tests {
     }
     #[test]
     fn the_users_order_applies_to_rows_and_tiles() {
-        let s = Settings { order: vec![Metric::Ram, Metric::Ping, Metric::Net], ..Settings::default() };
+        let s = Settings { order: vec![Metric::Ram, Metric::Ping, Metric::Net], order_card: vec![Metric::Vram, Metric::Ping], ..Settings::default() };
         let (line, tiles) = items(&s);
         assert!(line == [Item::Ram, Item::Ping, Item::Down, Item::Up, Item::Cpu, Item::Gpu]);
-        assert!(tiles == [Item::Ram, Item::Ping, Item::Cpu, Item::Gpu, Item::Vram]);
+        assert!(tiles == [Item::Vram, Item::Ping, Item::Cpu, Item::Gpu, Item::Ram]);
     }
 
     fn with_servers(style: Style) -> Settings {

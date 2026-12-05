@@ -60,6 +60,7 @@ jobs:
             dist/VitalPane-arm64.exe.sha256
           body: |
             **SHA-256** of `VitalPane.exe`: `${{ steps.sha.outputs.hash }}`
+
             **SHA-256** of `VitalPane-arm64.exe` (Windows on ARM): `${{ steps.sha.outputs.arm64 }}`
 
             Check it in PowerShell: `Get-FileHash .\VitalPane.exe`
