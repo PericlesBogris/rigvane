@@ -2,6 +2,7 @@
 
 mod demo;
 mod gpu;
+mod history;
 mod i18n;
 mod migrate;
 mod net;
@@ -32,9 +33,10 @@ use settings::{Anchor, Settings};
 
 struct Tray {
     icon: TrayIcon,
-    items: [MenuItem; 4],
+    items: [MenuItem; 5],
     lang: i18n::Lang,
     settings_id: MenuId,
+    history_id: MenuId,
     toggle_id: MenuId,
     taskmgr_id: MenuId,
     update_id: MenuId,
@@ -45,6 +47,9 @@ struct App {
     s: Settings,
     applied: Option<Settings>,
     net: NetMonitor,
+    history: history::History,
+    /// History time zero.
+    started: Instant,
     procs_wanted: Arc<std::sync::atomic::AtomicBool>,
     /// The popup opened last; its window is kept between uses.
     popup: Option<overlay::Hover>,
@@ -120,10 +125,11 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Tray menu texts: settings, show/hide, check for update, quit.
-fn tray_texts() -> [&'static str; 4] {
+/// Tray menu texts: settings, history, show/hide, check for update, quit.
+fn tray_texts() -> [&'static str; 5] {
     [
         t("Settings…", "Ρυθμίσεις…"),
+        t("History…", "Ιστορικό…"),
         t("Show / Hide", "Εμφάνιση / Απόκρυψη"),
         t("Check for updates", "Έλεγχος για ενημέρωση"),
         t("Quit", "Έξοδος"),
@@ -132,14 +138,16 @@ fn tray_texts() -> [&'static str; 4] {
 
 fn build_tray() -> Option<Tray> {
     let menu = Menu::new();
-    let [a, b, c, d] = tray_texts();
+    let [a, h, b, c, d] = tray_texts();
     let settings_item = MenuItem::new(a, true, None);
+    let history_item = MenuItem::new(h, true, None);
     let toggle_item = MenuItem::new(b, true, None);
     let taskmgr_item = MenuItem::new("Task Manager", true, None);
     let update_item = MenuItem::new(c, true, None);
     let quit_item = MenuItem::new(d, true, None);
     menu.append_items(&[
         &settings_item,
+        &history_item,
         &toggle_item,
         &taskmgr_item,
         &PredefinedMenuItem::separator(),
@@ -159,11 +167,12 @@ fn build_tray() -> Option<Tray> {
     Some(Tray {
         icon: tray,
         settings_id: settings_item.id().clone(),
+        history_id: history_item.id().clone(),
         toggle_id: toggle_item.id().clone(),
         taskmgr_id: taskmgr_item.id().clone(),
         update_id: update_item.id().clone(),
         quit_id: quit_item.id().clone(),
-        items: [settings_item, toggle_item, update_item, quit_item],
+        items: [settings_item, history_item, toggle_item, update_item, quit_item],
         lang: i18n::lang(),
     })
 }
@@ -212,7 +221,14 @@ impl App {
             run_now: true,
         }));
         let mons = probe::spawn_monitors(mon_cfg.clone());
+        // The demo starts with an hour of sample history, for screenshots of the History page.
+        let (history, started) = match demo {
+            Some(_) => (history::History::sample_hour(), Instant::now() - Duration::from_secs(3600)),
+            None => (history::History::default(), Instant::now()),
+        };
         Self {
+            history,
+            started,
             ping_target,
             ping,
             ping_snap: probe::PingState::default(),
@@ -236,7 +252,7 @@ impl App {
             cpu_supported: cpu_supported(),
             sys_interval,
             snap: sys::SysSnap::default(),
-            show_settings: false,
+            show_settings: demo.is_some_and(|d| d.history),
             applied: None,
             net,
             last_tick: Instant::now(),
@@ -251,7 +267,7 @@ impl App {
             last_dock_check: Instant::now() - Duration::from_secs(1),
             quitting: false,
             focus_settings: false,
-            page: ui::Page::default(),
+            page: if demo.is_some_and(|d| d.history) { ui::Page::History } else { ui::Page::default() },
             s,
         }
     }
@@ -353,6 +369,10 @@ impl App {
             if ev.id == tray.settings_id {
                 self.show_settings = true;
                 self.focus_settings = true;
+            } else if ev.id == tray.history_id {
+                self.show_settings = true;
+                self.focus_settings = true;
+                self.page = ui::Page::History;
             } else if ev.id == tray.toggle_id {
                 self.s.hidden = !self.s.hidden;
             } else if ev.id == tray.taskmgr_id {
@@ -560,6 +580,21 @@ impl eframe::App for App {
         if elapsed >= interval {
             self.net.tick(&self.s.iface, self.s.history_secs);
             self.last_tick = Instant::now();
+            let ready = self.snap.ready;
+            let gpu = self.snap.gpu.as_ref();
+            self.history.push(
+                self.started.elapsed().as_secs_f64(),
+                [
+                    Some(self.net.down as f32),
+                    Some(self.net.up as f32),
+                    ready.then_some(self.snap.cpu_usage),
+                    (self.snap.ram_total > 0).then(|| self.snap.ram_used as f32 / self.snap.ram_total as f32 * 100.0),
+                    gpu.map(|g| g.usage),
+                    self.snap.cpu_temp,
+                    gpu.and_then(|g| g.temp),
+                    self.ping_snap.last.filter(|_| self.s.show_ping),
+                ],
+            );
         }
         self.sync_background();
         self.alerts();
@@ -686,6 +721,8 @@ impl eframe::App for App {
                 )
             };
             let live = ui::Live {
+                history: &self.history,
+                now: self.started.elapsed().as_secs_f64(),
                 net: &self.net,
                 snap: &self.snap,
                 ping: &self.ping_snap,

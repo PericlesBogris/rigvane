@@ -163,6 +163,20 @@ pub fn fmt_rate(bytes_per_sec: f64, units: Units) -> (String, &'static str) {
     }
 }
 
+/// A round top for a speed graph, round in the units it is shown in (bytes per second in, and out).
+pub fn rate_ceiling(max: f32, units: Units) -> f32 {
+    match units {
+        Units::Bits => crate::history::nice_ceiling(max * 8.0) / 8.0,
+        Units::Bytes => {
+            let mut scale = 1.0;
+            while max / scale >= 1024.0 && scale < 1024f32.powi(3) {
+                scale *= 1024.0;
+            }
+            crate::history::nice_ceiling(max / scale) * scale
+        }
+    }
+}
+
 fn fmt_num(n: f64, integer: bool) -> String {
     if integer || n >= 100.0 {
         format!("{:.0}", n)
@@ -185,5 +199,19 @@ pub fn fmt_total(bytes: u64) -> String {
         format!("{:.0} KB", b / 1024.0)
     } else {
         format!("{} B", bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn speed_graph_tops_are_round_in_the_shown_units() {
+        let mb = 1024.0 * 1024.0;
+        assert_eq!(rate_ceiling(40.2 * mb, Units::Bytes), 50.0 * mb);
+        assert_eq!(rate_ceiling(600.0 * 1024.0, Units::Bytes), 1000.0 * 1024.0);
+        assert_eq!(rate_ceiling(0.0, Units::Bytes), 1.0);
+        // 30 Mbit/s is 3.75e6 bytes per second; the top is 50 Mbit/s
+        assert_eq!(rate_ceiling(3.75e6, Units::Bits), 50e6 / 8.0);
     }
 }

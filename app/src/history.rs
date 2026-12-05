@@ -1,0 +1,211 @@
+//! What the widget measured since it started, kept in memory for the History
+//! page: one averaged sample every few seconds, for up to a day.
+
+use std::collections::VecDeque;
+
+/// Seconds averaged into one stored sample.
+pub const BUCKET_S: f64 = 5.0;
+/// A day of samples.
+pub const KEEP: usize = (24.0 * 3600.0 / BUCKET_S) as usize;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Series {
+    Down,
+    Up,
+    Cpu,
+    Ram,
+    Gpu,
+    CpuTemp,
+    GpuTemp,
+    Ping,
+}
+
+pub const N: usize = 8;
+
+/// One reading of every series; `None` where there was nothing to read.
+pub type Values = [Option<f32>; N];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    /// Seconds since the app started, at the start of the bucket.
+    pub t: f64,
+    pub v: Values,
+}
+
+#[derive(Default)]
+pub struct History {
+    samples: VecDeque<Sample>,
+    bucket: Option<u64>,
+    sum: [f64; N],
+    count: [u32; N],
+}
+
+impl History {
+    /// Add a reading taken `t` seconds after the app started.
+    pub fn push(&mut self, t: f64, v: Values) {
+        let b = (t / BUCKET_S).max(0.0) as u64;
+        if self.bucket.is_some_and(|cur| cur != b) {
+            self.flush();
+        }
+        self.bucket = Some(b);
+        for i in 0..N {
+            if let Some(x) = v[i].filter(|x| x.is_finite()) {
+                self.sum[i] += x as f64;
+                self.count[i] += 1;
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        let Some(b) = self.bucket.take() else { return };
+        let mut v = [None; N];
+        for i in 0..N {
+            if self.count[i] > 0 {
+                v[i] = Some((self.sum[i] / self.count[i] as f64) as f32);
+            }
+        }
+        (self.sum, self.count) = ([0.0; N], [0; N]);
+        self.samples.push_back(Sample { t: b as f64 * BUCKET_S, v });
+        while self.samples.len() > KEEP {
+            self.samples.pop_front();
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// An hour of made-up readings, for the demo mode.
+    pub fn sample_hour() -> Self {
+        let mut h = Self::default();
+        let mut t = 0.0;
+        while t <= 3600.0 {
+            let w = |period: f64, phase: f64| ((t / period + phase).sin() * 0.5 + 0.5) as f32;
+            let busy = w(260.0, 0.0) * w(47.0, 1.0);
+            h.push(
+                t,
+                [
+                    Some(busy * 42e6 + w(13.0, 0.0) * 2e6),
+                    Some(w(90.0, 2.0) * w(31.0, 0.5) * 6e6),
+                    Some(8.0 + busy * 55.0 + w(9.0, 0.3) * 6.0),
+                    Some(48.0 + w(900.0, 1.0) * 14.0),
+                    Some(12.0 + w(400.0, 2.5) * w(60.0, 0.0) * 70.0),
+                    Some(46.0 + busy * 22.0),
+                    Some(41.0 + w(400.0, 2.5) * 24.0),
+                    Some(14.0 + w(21.0, 0.0) * 5.0 + if w(700.0, 4.0) > 0.97 { 60.0 } else { 0.0 }),
+                ],
+            );
+            t += BUCKET_S;
+        }
+        h
+    }
+
+    /// The series over the last `range` seconds before `now`, as `n` columns
+    /// from oldest to newest. A column with no reading is `None`.
+    pub fn columns(&self, s: Series, now: f64, range: f64, n: usize) -> Vec<Option<f32>> {
+        let mut sum = vec![0.0f64; n];
+        let mut count = vec![0u32; n];
+        let start = now - range;
+        for smp in self.samples.iter().rev() {
+            if smp.t < start {
+                break;
+            }
+            let Some(x) = smp.v[s as usize] else { continue };
+            let col = (((smp.t - start) / range) * n as f64) as usize;
+            let col = col.min(n.saturating_sub(1));
+            if n > 0 {
+                sum[col] += x as f64;
+                count[col] += 1;
+            }
+        }
+        (0..n).map(|i| (count[i] > 0).then(|| (sum[i] / count[i] as f64) as f32)).collect()
+    }
+}
+
+/// (average, highest) of the columns that have a reading.
+pub fn stats(cols: &[Option<f32>]) -> Option<(f32, f32)> {
+    let vals: Vec<f32> = cols.iter().flatten().copied().collect();
+    if vals.is_empty() {
+        return None;
+    }
+    Some((vals.iter().sum::<f32>() / vals.len() as f32, vals.iter().copied().fold(f32::MIN, f32::max)))
+}
+
+/// A round upper bound for a graph whose highest value is `max`: 1, 2 or 5 times a power of ten.
+pub fn nice_ceiling(max: f32) -> f32 {
+    if !(max > 0.0) {
+        return 1.0;
+    }
+    let pow = 10f32.powf(max.log10().floor());
+    [1.0, 2.0, 5.0, 10.0].into_iter().map(|m| m * pow).find(|c| *c >= max).unwrap_or(10.0 * pow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn only(s: Series, x: f32) -> Values {
+        let mut v = [None; N];
+        v[s as usize] = Some(x);
+        v
+    }
+
+    #[test]
+    fn readings_in_one_bucket_are_averaged() {
+        let mut h = History::default();
+        h.push(0.0, only(Series::Cpu, 10.0));
+        h.push(1.0, only(Series::Cpu, 30.0));
+        assert_eq!(h.len(), 0); // the bucket is still open
+        h.push(5.0, only(Series::Cpu, 50.0));
+        assert_eq!(h.len(), 1);
+        assert_eq!(h.columns(Series::Cpu, 5.0, 5.0, 1), vec![Some(20.0)]);
+    }
+
+    #[test]
+    fn a_missing_reading_does_not_count_as_zero() {
+        let mut h = History::default();
+        h.push(0.0, only(Series::Ping, 40.0));
+        h.push(1.0, [None; N]);
+        h.push(2.0, only(Series::Ping, f32::NAN));
+        h.push(6.0, [None; N]);
+        h.push(11.0, [None; N]);
+        assert_eq!(h.columns(Series::Ping, 10.0, 10.0, 2), vec![Some(40.0), None]);
+        assert_eq!(h.columns(Series::CpuTemp, 10.0, 10.0, 2), vec![None, None]);
+    }
+
+    #[test]
+    fn keeps_at_most_a_day() {
+        let mut h = History::default();
+        for i in 0..(KEEP + 50) {
+            h.push(i as f64 * BUCKET_S, only(Series::Ram, 1.0));
+        }
+        assert_eq!(h.len(), KEEP);
+    }
+
+    #[test]
+    fn columns_cover_only_the_asked_range_oldest_first() {
+        let mut h = History::default();
+        for i in 0..=20 {
+            h.push(i as f64 * BUCKET_S, only(Series::Down, i as f32));
+        }
+        // samples at t = 0, 5, …, 95 with values 0..=19; the last 20 s are t = 80..95
+        assert_eq!(h.columns(Series::Down, 100.0, 20.0, 4), vec![Some(16.0), Some(17.0), Some(18.0), Some(19.0)]);
+        assert_eq!(h.columns(Series::Down, 100.0, 20.0, 2), vec![Some(16.5), Some(18.5)]);
+        assert!(h.columns(Series::Down, 100.0, 20.0, 0).is_empty());
+    }
+
+    #[test]
+    fn stats_skip_empty_columns() {
+        assert_eq!(stats(&[None, Some(2.0), Some(4.0)]), Some((3.0, 4.0)));
+        assert_eq!(stats(&[None, None]), None);
+    }
+
+    #[test]
+    fn ceilings_are_round() {
+        assert_eq!(nice_ceiling(0.0), 1.0);
+        assert_eq!(nice_ceiling(37.0), 50.0);
+        assert_eq!(nice_ceiling(100.0), 100.0);
+        assert_eq!(nice_ceiling(1300.0), 2000.0);
+        assert_eq!(nice_ceiling(0.3), 0.5);
+    }
+}

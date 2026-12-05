@@ -9,6 +9,7 @@ use egui::{
     Rect, Response, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui,
 };
 
+use crate::history::{self, History, Series};
 use crate::net::NetMonitor;
 use crate::overlay::{self, regular, semibold};
 use crate::probe::{kind_of, Kind, MonState, MonitorCfg, PingState};
@@ -50,6 +51,7 @@ mod ic {
     pub const NETWORK: &str = "\u{E968}";
     pub const GLOBE: &str = "\u{E774}";
     pub const BELL: &str = "\u{EA8F}";
+    pub const HISTORY: &str = "\u{E81C}";
     pub const KEYBOARD: &str = "\u{E765}";
     pub const SYNC: &str = "\u{E895}";
     pub const ADD: &str = "\u{E710}";
@@ -74,18 +76,20 @@ pub enum Page {
     Network,
     Servers,
     Alerts,
+    History,
     Shortcuts,
     Updates,
 }
 
 impl Page {
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 9] = [
         Page::Appearance,
         Page::Position,
         Page::Metrics,
         Page::Network,
         Page::Servers,
         Page::Alerts,
+        Page::History,
         Page::Shortcuts,
         Page::Updates,
     ];
@@ -97,6 +101,7 @@ impl Page {
             Page::Network => t("Network & ping", "Δίκτυο & ping"),
             Page::Servers => "Servers & sites",
             Page::Alerts => t("Alerts", "Ειδοποιήσεις"),
+            Page::History => t("History", "Ιστορικό"),
             Page::Shortcuts => t("Tray & shortcuts", "Tray & συντομεύσεις"),
             Page::Updates => t("Updates", "Ενημερώσεις"),
         }
@@ -109,6 +114,7 @@ impl Page {
             Page::Network => t("Units, network adapter and ping.", "Μονάδες, κάρτα δικτύου και ping."),
             Page::Servers => t("Checks that your sites and servers are online.", "Έλεγχος ότι τα sites και οι servers σου είναι online."),
             Page::Alerts => t("Windows notifications for temperatures and connection.", "Ειδοποιήσεις των Windows για θερμοκρασίες και σύνδεση."),
+            Page::History => t("How your PC and connection did over the last minutes or hours.", "Πώς τα πήγαν το PC και η σύνδεσή σου τα τελευταία λεπτά ή ώρες."),
             Page::Shortcuts => t("Keys, tray, Task Manager and startup.", "Πλήκτρα, tray, Task Manager και εκκίνηση."),
             Page::Updates => t("Version and automatic updates from GitHub.", "Έκδοση και αυτόματες ενημερώσεις από το GitHub."),
         }
@@ -121,6 +127,7 @@ impl Page {
             Page::Network => ic::NETWORK,
             Page::Servers => ic::GLOBE,
             Page::Alerts => ic::BELL,
+            Page::History => ic::HISTORY,
             Page::Shortcuts => ic::KEYBOARD,
             Page::Updates => ic::SYNC,
         }
@@ -142,6 +149,9 @@ pub enum Action {
 }
 
 pub struct Live<'a> {
+    pub history: &'a History,
+    /// Seconds since the history started.
+    pub now: f64,
     pub net: &'a NetMonitor,
     pub snap: &'a SysSnap,
     pub ping: &'a PingState,
@@ -1137,6 +1147,133 @@ fn page_alerts(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) 
     );
 }
 
+/// "5 min", "2 h 10 min", "40 s".
+fn span_text(secs: f64) -> String {
+    let s = secs.max(0.0).round() as u64;
+    match (s / 3600, s % 3600 / 60) {
+        (0, 0) => format!("{s} s"),
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+struct Line<'a> {
+    series: Series,
+    label: &'a str,
+    color: Color32,
+}
+
+/// One graph card of the History page.
+fn chart(ui: &mut Ui, live: &Live, range: f64, title: &str, lines: &[Line], ceiling: &dyn Fn(f32) -> f32, fmt: &dyn Fn(f32) -> String) {
+    card_frame().show(ui, |ui| {
+        let w = ui.available_width();
+        ui.set_width(w);
+        // No more columns than there are stored samples in the range, so short ranges stay sharp.
+        let n = ((w / 2.0) as usize).min((range / history::BUCKET_S) as usize).max(2);
+        let cols: Vec<Vec<Option<f32>>> = lines.iter().map(|l| live.history.columns(l.series, live.now, range, n)).collect();
+        ui.label(RichText::new(title).font(semibold(13.5)).color(TEXT));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (l, c) in lines.iter().zip(&cols) {
+                let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.0, l.color);
+                let text = match history::stats(c) {
+                    Some((avg, max)) => format!("{}   {} {} · {} {}", l.label, t("avg", "μ.ό."), fmt(avg), t("max", "μέγ."), fmt(max)),
+                    None => format!("{}   {}", l.label, t("no readings", "χωρίς μετρήσεις")),
+                };
+                ui.label(RichText::new(text).font(regular(11.5)).color(SUB));
+                ui.add_space(12.0);
+            }
+        });
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, 92.0), Sense::hover());
+        let p = ui.painter().with_clip_rect(rect);
+        let top = ceiling(cols.iter().flatten().flatten().copied().fold(0.0, f32::max));
+        for f in [0.0, 0.5, 1.0] {
+            let y = rect.bottom() - 1.0 - f * (rect.height() - 2.0);
+            p.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, BORDER));
+            if f > 0.0 {
+                p.text(pos2(rect.left() + 4.0, y + 2.0), Align2::LEFT_TOP, fmt(top * f), regular(10.0), SUB.gamma_multiply(0.8));
+            }
+        }
+        let at = |i: usize, v: f32| pos2(rect.left() + (i as f32 + 0.5) / n as f32 * rect.width(), rect.bottom() - 1.0 - (v / top).clamp(0.0, 1.0) * (rect.height() - 2.0));
+        for (l, c) in lines.iter().zip(&cols) {
+            // A gap in the readings breaks the line instead of being drawn as zero.
+            let mut run: Vec<egui::Pos2> = Vec::new();
+            for (i, v) in c.iter().chain(std::iter::once(&None)).enumerate() {
+                match v {
+                    Some(v) => run.push(at(i, *v)),
+                    None => {
+                        match run.len() {
+                            0 => {}
+                            1 => {
+                                p.circle_filled(run[0], 1.5, l.color);
+                            }
+                            _ => {
+                                p.add(egui::Shape::line(std::mem::take(&mut run), Stroke::new(1.6, l.color)));
+                            }
+                        }
+                        run.clear();
+                    }
+                }
+            }
+        }
+        if let Some(pos) = resp.hover_pos() {
+            let i = (((pos.x - rect.left()) / rect.width() * n as f32) as usize).min(n - 1);
+            let x = rect.left() + (i as f32 + 0.5) / n as f32 * rect.width();
+            p.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, Color32::from_white_alpha(70)));
+            let ago = range * (1.0 - (i as f64 + 0.5) / n as f64);
+            let mut tip = t("{span} ago", "πριν από {span}").replace("{span}", &span_text(ago));
+            for (l, c) in lines.iter().zip(&cols) {
+                if let Some(v) = c[i] {
+                    p.circle_filled(at(i, v), 3.0, l.color);
+                    tip += &format!("\n{}: {}", l.label, fmt(v));
+                }
+            }
+            resp.on_hover_text_at_pointer(tip);
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t("{span} ago", "πριν από {span}").replace("{span}", &span_text(range))).font(regular(10.5)).color(SUB));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(t("now", "τώρα")).font(regular(10.5)).color(SUB));
+            });
+        });
+    });
+    ui.add_space(4.0);
+}
+
+fn page_history(ui: &mut Ui, s: &Settings, live: &Live) {
+    let id = egui::Id::new("vp-history-range");
+    let mut range: u32 = ui.data(|d| d.get_temp(id)).unwrap_or(3600);
+    ui.horizontal(|ui| {
+        segmented(
+            ui,
+            &mut range,
+            &[(300, "5 min"), (3600, t("1 hour", "1 ώρα")), (6 * 3600, t("6 hours", "6 ώρες")), (24 * 3600, t("24 hours", "24 ώρες"))],
+        );
+    });
+    ui.data_mut(|d| d.insert_temp(id, range));
+    ui.add_space(8.0);
+    if live.history.len() < 2 {
+        note(ui, ic::INFO, SUB, t("Collecting the first readings…", "Μαζεύονται οι πρώτες μετρήσεις…"));
+    }
+    let range = range as f64;
+    let pal = s.palette();
+    let second = Color32::from_rgb(255, 138, 101);
+    let pct = |v: f32| format!("{v:.0}%");
+    let deg = |v: f32| format!("{v:.0}°C");
+    let rate = |v: f32| {
+        let (n, u) = crate::net::fmt_rate(v as f64, s.units);
+        format!("{n} {u}")
+    };
+    chart(ui, live, range, t("Network", "Δίκτυο"), &[Line { series: Series::Down, label: "Download", color: pal.down }, Line { series: Series::Up, label: "Upload", color: pal.up }], &|max| crate::net::rate_ceiling(max, s.units), &rate);
+    chart(ui, live, range, t("CPU and GPU usage", "Χρήση CPU και GPU"), &[Line { series: Series::Cpu, label: "CPU", color: ACCENT }, Line { series: Series::Gpu, label: "GPU", color: second }], &|_| 100.0, &pct);
+    chart(ui, live, range, t("Temperatures", "Θερμοκρασίες"), &[Line { series: Series::CpuTemp, label: "CPU", color: ACCENT }, Line { series: Series::GpuTemp, label: "GPU", color: second }], &|_| 100.0, &deg);
+    chart(ui, live, range, "RAM", &[Line { series: Series::Ram, label: "RAM", color: GOOD }], &|_| 100.0, &pct);
+    chart(ui, live, range, "Ping", &[Line { series: Series::Ping, label: live.ping.target.as_str(), color: WARN }], &history::nice_ceiling, &|v| format!("{v:.0} ms"));
+    note(ui, ic::INFO, SUB, t("The history is kept in memory since VitalPane started, for up to 24 hours. Nothing is written to disk.", "Το ιστορικό κρατιέται στη μνήμη από τότε που ξεκίνησε το VitalPane, έως 24 ώρες. Τίποτα δεν γράφεται στον δίσκο."));
+}
+
 fn page_shortcuts(ui: &mut Ui, s: &mut Settings, live: &Live) {
     group(ui, t("Shortcuts", "Συντομεύσεις"));
     card_frame().show(ui, |ui| {
@@ -1259,6 +1396,7 @@ pub fn settings_ui(ui: &mut Ui, s: &mut Settings, live: &Live, page: &mut Page) 
                             Page::Network => page_network(ui, s, live, &mut action),
                             Page::Servers => page_servers(ui, s, live, &mut action),
                             Page::Alerts => page_alerts(ui, s, live, &mut action),
+                            Page::History => page_history(ui, s, live),
                             Page::Shortcuts => page_shortcuts(ui, s, live),
                             Page::Updates => page_updates(ui, s, live, &mut action),
                         }
