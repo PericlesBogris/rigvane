@@ -154,9 +154,10 @@ fn battery() -> Option<Battery> {
     None
 }
 
-/// The disk shown in the widget: the one Windows is on, else the first.
-pub fn main_disk<'a>(disks: &'a [DiskSnap], system_drive: &str) -> Option<&'a DiskSnap> {
-    disks.iter().find(|d| d.mount.eq_ignore_ascii_case(system_drive)).or_else(|| disks.first())
+
+/// Drives in letter order (C:, D:, …), whatever order Windows lists them in.
+pub fn sort_disks(disks: &mut [DiskSnap]) {
+    disks.sort_by_key(|d| d.mount.to_uppercase());
 }
 
 /// Bytes read and written since boot, per mount point.
@@ -177,9 +178,6 @@ pub fn disk_rate(before: &DiskTotals, now: &DiskTotals, secs: f64) -> (f64, f64)
     (r as f64 / secs, w as f64 / secs)
 }
 
-pub fn system_drive() -> String {
-    std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
-}
 
 /// `procs`: set while the widget shows the list of busiest programs.
 pub fn spawn(interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::SensorShared, procs: Arc<AtomicBool>) -> Shared {
@@ -271,6 +269,7 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
                     free: d.available_space(),
                 })
                 .collect();
+            sort_disks(&mut disk_snaps);
             let totals: DiskTotals = disks
                 .iter()
                 .map(|d| {
@@ -494,12 +493,15 @@ mod tests {
         assert_eq!(disk_rate(&now, &before, 1.0), (0.0, 0.0));
     }
     #[test]
-    fn main_disk_is_the_system_drive() {
+    fn drives_come_in_letter_order() {
         let d = |m: &str| DiskSnap { mount: m.into(), total: 100, free: 25 };
-        let list = [d("D:"), d("C:")];
-        assert_eq!(main_disk(&list, "c:").unwrap().mount, "C:");
-        assert_eq!(main_disk(&list, "X:").unwrap().mount, "D:");
-        assert!(main_disk(&[], "C:").is_none());
+        let mut list = [d("D:"), d("c:"), d("G:")];
+        sort_disks(&mut list);
+        assert_eq!(list.iter().map(|x| x.mount.as_str()).collect::<Vec<_>>(), ["c:", "D:", "G:"]);
+    }
+    #[test]
+    fn used_share_of_a_drive() {
+        let d = |m: &str| DiskSnap { mount: m.into(), total: 100, free: 25 };
         assert_eq!(d("C:").used_pct(), 75.0);
         assert_eq!(DiskSnap::default().used_pct(), 0.0);
     }

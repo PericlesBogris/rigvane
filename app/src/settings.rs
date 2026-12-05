@@ -337,6 +337,8 @@ pub struct Settings {
     pub show_temps: bool,
     pub show_vram: bool,
     pub show_disk: bool,
+    /// Drives left out of the widget, by letter ("D:").
+    pub hidden_disks: Vec<String>,
     pub show_battery: bool,
     pub always_on_top: bool,
     pub click_through: bool,
@@ -393,6 +395,7 @@ impl Default for Settings {
             show_temps: true,
             show_vram: true,
             show_disk: true,
+            hidden_disks: Vec::new(),
             show_battery: true,
             always_on_top: true,
             click_through: false,

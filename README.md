@@ -50,8 +50,8 @@ whether your servers are up. Right on your desktop, from a single native exe.
 | | |
 |---|---|
 | **Network** | Live download and upload with a graph, session totals and peaks, MB/s or Mbps, adapter choice (virtual adapters skipped automatically) |
-| **System** | CPU, GPU (NVIDIA, AMD and Intel), RAM and VRAM usage, disk space and speed, battery on laptops |
-| **Who is using it** | Hover over CPU, RAM or GPU to see the five busiest programs; hover over the disk for every drive |
+| **System** | CPU, GPU (NVIDIA, AMD and Intel), RAM and VRAM usage, every drive (hide the ones you do not want) and disk speed, battery on laptops |
+| **Who is using it** | Hover over CPU, RAM or GPU to see the five busiest programs; hover over a drive for free space and speed |
 | **Temperatures** | CPU on AMD Ryzen and Intel Core through the optional VitalPane Sensor, GPU on NVIDIA cards |
 | **History** | Graphs of network, CPU, GPU, RAM, temperatures and ping over the last 5 minutes to 24 hours |
 | **Ping** | Latency graph and packet loss to any host |

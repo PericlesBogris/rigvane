@@ -83,12 +83,15 @@ enum Item {
     Gpu,
     Ram,
     Vram,
-    Disk,
+    /// One drive, by its place in `SysSnap::disks`.
+    Disk(u8),
     Battery,
     Servers,
 }
 
 struct Show {
+    /// The drives to show, as places in `SysSnap::disks`.
+    disks: Vec<u8>,
     net: bool,
     ping: bool,
     cpu: bool,
@@ -128,7 +131,7 @@ fn item_of(m: Metric) -> Item {
         Metric::Gpu => Item::Gpu,
         Metric::Ram => Item::Ram,
         Metric::Vram => Item::Vram,
-        Metric::Disk => Item::Disk,
+        Metric::Disk => Item::Disk(0),
         Metric::Battery => Item::Battery,
         Metric::Servers => Item::Servers,
     }
@@ -143,13 +146,21 @@ fn show(s: &Settings, d: &Data) -> Show {
         gpu: s.show_gpu && has_gpu,
         ram: s.show_ram,
         vram: s.show_vram && s.show_gpu && has_gpu,
-        disk: s.show_disk && !d.sys.disks.is_empty(),
+        disk: false,
+        disks: Vec::new(),
         battery: s.show_battery && d.sys.battery.is_some(),
         temps: s.show_temps,
         servers: s.show_monitors && !s.monitors.is_empty(),
         line: s.ordered(false),
         card: s.ordered(true),
     };
+    if s.show_disk {
+        sh.disks = (0..d.sys.disks.len().min(u8::MAX as usize))
+            .filter(|i| !s.hidden_disks.iter().any(|h| h.eq_ignore_ascii_case(&d.sys.disks[*i].mount)))
+            .map(|i| i as u8)
+            .collect();
+        sh.disk = !sh.disks.is_empty();
+    }
     if !(sh.net || sh.cpu || sh.gpu || sh.ram || sh.disk || sh.battery || sh.ping || sh.servers) {
         sh.net = true; // never render an empty widget
     }
@@ -161,9 +172,10 @@ fn line_items(sh: &Show) -> Vec<Item> {
     let mut v = Vec::new();
     // VRAM has no place in these styles.
     for m in sh.line.iter().filter(|m| **m != Metric::Vram && sh.has(**m)) {
-        v.push(item_of(*m));
-        if *m == Metric::Net {
-            v.push(Item::Up);
+        match m {
+            Metric::Disk => v.extend(sh.disks.iter().map(|i| Item::Disk(*i))),
+            Metric::Net => v.extend([Item::Down, Item::Up]),
+            _ => v.push(item_of(*m)),
         }
     }
     v
@@ -172,7 +184,14 @@ fn line_items(sh: &Show) -> Vec<Item> {
 /// Tiles in the Card style.
 fn tile_items(sh: &Show) -> Vec<Item> {
     // The network block and the servers have their own fixed places in the card.
-    sh.card.iter().filter(|m| !matches!(m, Metric::Net | Metric::Servers) && sh.has(**m)).map(|m| item_of(*m)).collect()
+    let mut v = Vec::new();
+    for m in sh.card.iter().filter(|m| !matches!(m, Metric::Net | Metric::Servers) && sh.has(**m)) {
+        match m {
+            Metric::Disk => v.extend(sh.disks.iter().map(|i| Item::Disk(*i))),
+            _ => v.push(item_of(*m)),
+        }
+    }
+    v
 }
 
 // Inline segment widths (Minimal / Strip), base units.
@@ -193,7 +212,7 @@ fn inline_width(item: Item, sh: &Show) -> f32 {
             }
         }
         Item::Ram | Item::Vram => 80.0,
-        Item::Disk | Item::Battery => 84.0,
+        Item::Disk(_) | Item::Battery => 84.0,
         Item::Servers => 84.0,
     }
 }
@@ -479,7 +498,7 @@ pub fn draw_taskmgr_button(p: &Painter, r: Rect, s: &Settings, hovered: bool) {
 // ------------------------------------------------------------------ item values
 
 struct Val {
-    label: &'static str,
+    label: String,
     pct: Option<f32>,
     temp: Option<f32>,
     detail: String,
@@ -489,7 +508,7 @@ struct Val {
 fn item_val(item: Item, sys: &SysSnap, pal: &Palette) -> Val {
     match item {
         Item::Cpu => Val {
-            label: "CPU",
+            label: "CPU".into(),
             pct: Some(sys.cpu_usage),
             temp: sys.cpu_temp,
             detail: String::new(),
@@ -498,7 +517,7 @@ fn item_val(item: Item, sys: &SysSnap, pal: &Palette) -> Val {
         Item::Gpu => {
             let g = sys.gpu.clone().unwrap_or_default();
             Val {
-                label: "GPU",
+                label: "GPU".into(),
                 pct: Some(g.usage),
                 temp: g.temp,
                 detail: g.power_w.map(|w| format!("{w:.0} W")).unwrap_or_default(),
@@ -512,7 +531,7 @@ fn item_val(item: Item, sys: &SysSnap, pal: &Palette) -> Val {
                 0.0
             };
             Val {
-                label: "RAM",
+                label: "RAM".into(),
                 pct: Some(pct),
                 temp: None,
                 detail: format!("{:.1} / {:.0} GB", gb(sys.ram_used), gb(sys.ram_total)),
@@ -527,17 +546,21 @@ fn item_val(item: Item, sys: &SysSnap, pal: &Palette) -> Val {
                 0.0
             };
             Val {
-                label: "VRAM",
+                label: "VRAM".into(),
                 pct: Some(pct),
                 temp: None,
                 detail: format!("{:.1} / {:.0} GB", gb(g.vram_used), gb(g.vram_total)),
                 color: pal.up,
             }
         }
-        Item::Disk => {
-            let disk = crate::sys::main_disk(&sys.disks, &crate::sys::system_drive());
+        Item::Disk(i) => {
+            let disk = sys.disks.get(i as usize);
             Val {
-                label: "DISK",
+                // With several drives each one goes by its letter.
+                label: match disk {
+                    Some(d) if sys.disks.len() > 1 => d.mount.clone(),
+                    _ => "DISK".into(),
+                },
                 pct: disk.map(|d| d.used_pct()),
                 temp: None,
                 detail: disk.map(|d| format!("{} {}", size_str(d.free), t("free", "ελεύθερα"))).unwrap_or_default(),
@@ -547,14 +570,14 @@ fn item_val(item: Item, sys: &SysSnap, pal: &Palette) -> Val {
         Item::Battery => {
             let b = sys.battery.unwrap_or_default();
             Val {
-                label: "BAT",
+                label: "BAT".into(),
                 pct: Some(b.pct as f32),
                 temp: None,
                 detail: battery_detail(&b),
                 color: if b.pct <= 15 { BAD } else if b.pct <= 30 { WARN } else { GOOD },
             }
         }
-        _ => Val { label: "", pct: None, temp: None, detail: String::new(), color: pal.dim },
+        _ => Val { label: "".into(), pct: None, temp: None, detail: String::new(), color: pal.dim },
     }
 }
 
@@ -658,9 +681,10 @@ fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette,
     }
 
     let v = item_val(item, d.sys, pal);
-    p.text(inner.left_top(), Align2::LEFT_TOP, v.label, semibold(9.5 * k), with_alpha(v.color, 0.95));
-    if item == Item::Disk {
-        if let Some(disk) = crate::sys::main_disk(&d.sys.disks, &crate::sys::system_drive()) {
+    p.text(inner.left_top(), Align2::LEFT_TOP, &v.label, semibold(9.5 * k), with_alpha(v.color, 0.95));
+    if let Item::Disk(i) = item {
+        // A PC with one drive shows "DISK" and the letter; with several the letter is the label.
+        if let Some(disk) = d.sys.disks.get(i as usize).filter(|_| d.sys.disks.len() == 1) {
             p.text(inner.right_top(), Align2::RIGHT_TOP, &disk.mount, regular(9.5 * k), pal.dim);
         }
     }
@@ -683,7 +707,7 @@ fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette,
             ("%".into(), regular(12.0 * k), pal.dim),
         ],
     );
-    if matches!(item, Item::Ram | Item::Vram | Item::Disk | Item::Battery) || (item == Item::Gpu && sh.temps && v.temp.is_some()) {
+    if matches!(item, Item::Ram | Item::Vram | Item::Disk(_) | Item::Battery) || (item == Item::Gpu && sh.temps && v.temp.is_some()) {
         p.text(pos2(inner.right(), mid + 2.0 * k), Align2::RIGHT_CENTER, &v.detail, regular(9.5 * k), pal.dim);
     }
     let b = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 4.0 * k), pos2(inner.right(), inner.bottom()));
@@ -792,7 +816,7 @@ fn hover_of(item: Item, style: Style) -> Option<Hover> {
         Item::Cpu => Some(Hover::Cpu),
         Item::Ram => Some(Hover::Ram),
         Item::Gpu | Item::Vram => Some(Hover::Gpu),
-        Item::Disk => Some(Hover::Disk),
+        Item::Disk(_) => Some(Hover::Disk),
         // The Card style lists every server already.
         Item::Servers if style != Style::Card => Some(Hover::Servers),
         _ => None,
@@ -981,7 +1005,7 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
                     }
                     _ => {
                         let v = item_val(*it, d.sys, &pal);
-                        p.text(pos2(rect.left() + pad, cy), Align2::LEFT_CENTER, v.label, semibold(10.0 * k), v.color);
+                        p.text(pos2(rect.left() + pad, cy), Align2::LEFT_CENTER, &v.label, semibold(10.0 * k), v.color);
                         let mut parts = vec![
                             (pct_str(v.pct, d.sys.ready), semibold(14.0 * k), pal.text),
                             ("%".to_string(), regular(10.0 * k), pal.dim),
@@ -1076,6 +1100,27 @@ mod tests {
         (line_items(&sh), tile_items(&sh))
     }
     #[test]
+    fn every_drive_gets_its_own_item_unless_hidden() {
+        let (net, ping) = (NetMonitor::new(), PingState::default());
+        let sys = sys_with_everything(); // C: and D:
+        let pal = Settings::default().palette();
+        let both = Settings::default();
+        let sh = show(&both, &Data { net: &net, sys: &sys, ping: &ping, mons: &[] });
+        let disks = |v: Vec<Item>| v.into_iter().filter(|i| matches!(i, Item::Disk(_))).collect::<Vec<_>>();
+        assert!(disks(line_items(&sh)) == [Item::Disk(0), Item::Disk(1)]);
+        assert!(disks(tile_items(&sh)) == [Item::Disk(0), Item::Disk(1)]);
+        assert_eq!((item_val(Item::Disk(0), &sys, &pal).label, item_val(Item::Disk(1), &sys, &pal).label), ("C:".to_string(), "D:".to_string()));
+        assert_eq!(item_val(Item::Disk(1), &sys, &pal).pct.map(|p| p.round()), Some(100.0));
+        let one = Settings { hidden_disks: vec!["c:".into()], ..Settings::default() };
+        let sh = show(&one, &Data { net: &net, sys: &sys, ping: &ping, mons: &[] });
+        assert!(disks(line_items(&sh)) == [Item::Disk(1)]);
+        let none = Settings { hidden_disks: vec!["C:".into(), "D:".into()], ..Settings::default() };
+        let sh = show(&none, &Data { net: &net, sys: &sys, ping: &ping, mons: &[] });
+        assert!(disks(line_items(&sh)).is_empty() && disks(tile_items(&sh)).is_empty());
+        // a drive that is gone (unplugged) does not break anything
+        assert_eq!(item_val(Item::Disk(9), &sys, &pal).pct, None);
+    }
+    #[test]
     fn built_in_order_is_unchanged() {
         let (line, tiles) = items(&Settings::default());
         assert!(line == [Item::Down, Item::Up, Item::Ping, Item::Cpu, Item::Gpu, Item::Ram]);
@@ -1146,18 +1191,18 @@ mod tests {
         let (bare, full) = (SysSnap::default(), sys_with_everything());
         let s = Settings::default();
         let rows = |sys: &SysSnap| line_items(&show(&s, &Data { net: &net, sys, ping: &ping, mons: &[] }));
-        assert!(!rows(&bare).contains(&Item::Disk) && !rows(&bare).contains(&Item::Battery));
-        assert!(rows(&full).contains(&Item::Disk) && rows(&full).contains(&Item::Battery));
+        assert!(!rows(&bare).iter().any(|i| matches!(i, Item::Disk(_))) && !rows(&bare).contains(&Item::Battery));
+        assert!(rows(&full).iter().any(|i| matches!(i, Item::Disk(_))) && rows(&full).contains(&Item::Battery));
         let off = Settings { show_disk: false, show_battery: false, ..Settings::default() };
         let hidden = line_items(&show(&off, &Data { net: &net, sys: &full, ping: &ping, mons: &[] }));
-        assert!(!hidden.contains(&Item::Disk) && !hidden.contains(&Item::Battery));
+        assert!(!hidden.iter().any(|i| matches!(i, Item::Disk(_))) && !hidden.contains(&Item::Battery));
     }
 
     #[test]
     fn disk_and_battery_values() {
         let sys = sys_with_everything();
         let pal = Settings::default().theme.palette();
-        let disk = item_val(Item::Disk, &sys, &pal);
+        let disk = item_val(Item::Disk(0), &sys, &pal);
         assert_eq!(disk.pct, Some(75.0));
         assert!(disk.detail.starts_with("250 GB"), "{}", disk.detail);
         let bat = item_val(Item::Battery, &sys, &pal);

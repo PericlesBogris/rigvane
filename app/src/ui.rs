@@ -770,9 +770,26 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
             toggle(ui, &mut s.show_vram);
         });
     });
-    row(ui, t("Disk", "Δίσκος"), Some(t("How full the Windows drive is. Hover over it for every drive and the read and write speed.", "Πόσο γεμάτος είναι ο δίσκος των Windows. Με τον κέρσορα από πάνω βλέπεις όλους τους δίσκους και την ταχύτητα ανάγνωσης και εγγραφής.")), |ui| {
+    row(ui, t("Disks", "Δίσκοι"), Some(t("How full each drive is. Hover over one for the free space and the read and write speed.", "Πόσο γεμάτος είναι κάθε δίσκος. Με τον κέρσορα από πάνω βλέπεις τον ελεύθερο χώρο και την ταχύτητα ανάγνωσης και εγγραφής.")), |ui| {
         toggle(ui, &mut s.show_disk);
     });
+    if s.show_disk && live.snap.disks.len() > 1 {
+        // One switch per drive, so any of them can be left out of the widget.
+        for d in &live.snap.disks {
+            let mut on = !s.hidden_disks.iter().any(|h| h.eq_ignore_ascii_case(&d.mount));
+            let desc = format!("{} {} · {:.0}%", overlay::size_str(d.free), t("free", "ελεύθερα"), d.used_pct());
+            let mut changed = false;
+            row(ui, &format!("      {} {}", t("Drive", "Δίσκος"), d.mount), Some(&desc), |ui| {
+                changed = toggle(ui, &mut on).clicked();
+            });
+            if changed {
+                s.hidden_disks.retain(|h| !h.eq_ignore_ascii_case(&d.mount));
+                if !on {
+                    s.hidden_disks.push(d.mount.clone());
+                }
+            }
+        }
+    }
     row(ui, t("Battery", "Μπαταρία"), Some(if has_battery { t("Charge and time left.", "Φόρτιση και χρόνος που απομένει.") } else { t("This PC has no battery.", "Αυτό το PC δεν έχει μπαταρία.") }), |ui| {
         ui.add_enabled_ui(has_battery, |ui| {
             toggle(ui, &mut s.show_battery);
@@ -1265,7 +1282,7 @@ fn chart(ui: &mut Ui, live: &Live, range: f64, title: &str, lines: &[Line], ceil
 }
 
 fn page_history(ui: &mut Ui, s: &Settings, live: &Live) {
-    let id = egui::Id::new("vp-history-range");
+    let id = ui.scope_id().with("vp-history-range");
     let mut range: u32 = ui.data(|d| d.get_temp(id)).unwrap_or(3600);
     ui.horizontal(|ui| {
         segmented(

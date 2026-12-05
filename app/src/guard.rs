@@ -53,9 +53,10 @@ mod tests {
     #[test]
     fn an_unreadable_file_is_copied_aside_and_a_good_one_is_not() {
         let d = tmp("bad");
-        std::fs::write(d.join(FILE), file_with("(opacity:\"thick\")")).unwrap();
+        let bad = file_with("(opacity:\"thick\")");
+        std::fs::write(d.join(FILE), &bad).unwrap();
         assert!(keep_unreadable(&d));
-        assert_eq!(std::fs::read_to_string(d.join(KEPT)).unwrap(), file_with("(opacity:\"thick\")"));
+        assert_eq!(std::fs::read_to_string(d.join(KEPT)).unwrap(), bad);
         let d = tmp("good");
         std::fs::write(d.join(FILE), file_with(&ron::to_string(&Settings::default()).unwrap())).unwrap();
         assert!(!keep_unreadable(&d) && !d.join(KEPT).exists());
