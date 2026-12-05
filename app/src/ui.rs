@@ -838,7 +838,7 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
     match live.sensor_op {
         SensorOp::Downloading => note(ui, ic::INFO, ACCENT, t("Downloading PawnIO…", "Λήψη του PawnIO…")),
         SensorOp::Restart => note(ui, ic::INFO, WARN, t("Installed. Restart Windows to finish: the driver starts working after that.", "Εγκαταστάθηκε. Κάνε επανεκκίνηση των Windows για να ολοκληρωθεί: ο driver δουλεύει μετά από αυτήν.")),
-        SensorOp::Working => note(ui, ic::INFO, ACCENT, t("Waiting for Windows approval (UAC)…", "Περιμένει την έγκριση των Windows (UAC)…")),
+        SensorOp::Working => note(ui, ic::INFO, ACCENT, t("Approve the Windows prompt (UAC). Installing can take a minute…", "Έγκρινε το παράθυρο των Windows (UAC). Η εγκατάσταση μπορεί να πάρει ένα λεπτό…")),
         SensorOp::Cancelled => note(ui, ic::INFO, SUB, t("Cancelled.", "Ακυρώθηκε.")),
         SensorOp::Failed(e) => note(ui, ic::WARNING, BAD, e),
         SensorOp::Done | SensorOp::Idle => {}

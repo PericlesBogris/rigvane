@@ -117,7 +117,12 @@ impl Probe {
         use winreg::enums::HKEY_LOCAL_MACHINE;
         let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
         self.installed = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Services\VitalPaneSensor").is_ok();
-        self.pawnio = hklm.open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO").is_ok();
+        let location = hklm
+            .open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO")
+            .and_then(|k| k.get_value::<String, _>("InstallLocation"))
+            .ok();
+        // Same test as the sensor: the library must really be there.
+        self.pawnio = pawnio_lib(location.as_deref(), vitalpane_proto::program_files_dir().as_deref()).is_some_and(|p| p.is_file());
     }
     /// Re-read on the next call (after an install or uninstall).
     pub fn invalidate(&mut self) {
@@ -125,7 +130,14 @@ impl Probe {
     }
 }
 
-/// A new, empty folder under %TEMP% holding only the sensor exe.
+/// Where PawnIOLib.dll should be: in the folder PawnIO registered, else in
+/// Program Files\PawnIO.
+pub fn pawnio_lib(install_location: Option<&str>, program_files: Option<&Path>) -> Option<PathBuf> {
+    let dir = install_location.filter(|s| !s.trim().is_empty()).map(PathBuf::from).or_else(|| program_files.map(|p| p.join("PawnIO")))?;
+    Some(dir.join("PawnIOLib.dll"))
+}
+
+/// A new, empty folder under %TEMP% for the sensor exe (and the PawnIO installer, when needed).
 fn stage_sensor() -> std::io::Result<(PathBuf, PathBuf)> {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let dir = std::env::temp_dir().join(format!("VitalPane-{}-{nanos}", std::process::id()));
@@ -253,6 +265,14 @@ mod tests {
         assert_eq!(elevated_args("--self-install", b"exe", false), format!("--self-install {h}"));
         assert_eq!(elevated_args("--self-install", b"exe", true), format!("--self-install {h} --pawnio-setup"));
         assert_eq!(elevated_args("--self-uninstall", b"exe", true), "--self-uninstall");
+    }
+    #[test]
+    fn pawnio_lib_location() {
+        let pf = Path::new(r"C:\Program Files");
+        assert_eq!(pawnio_lib(Some(r"D:\Tools\PawnIO"), Some(pf)), Some(PathBuf::from(r"D:\Tools\PawnIO\PawnIOLib.dll")));
+        assert_eq!(pawnio_lib(None, Some(pf)), Some(PathBuf::from(r"C:\Program Files\PawnIO\PawnIOLib.dll")));
+        assert_eq!(pawnio_lib(Some("  "), Some(pf)), Some(PathBuf::from(r"C:\Program Files\PawnIO\PawnIOLib.dll")));
+        assert_eq!(pawnio_lib(None, None), None);
     }
     #[test]
     fn op_outcome_pawnio() {

@@ -42,6 +42,8 @@ const SIGNER_ORG: &str = "namazso";
 /// Longest the silent installer may take.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
 const ERROR_SUCCESS_REBOOT_REQUIRED: i32 = 3010;
+/// Working folder of the installer, inside our folder in Program Files.
+const WORK_DIR: &str = "pawnio-setup";
 
 pub fn signer_ok(common_name: &str, organization: &str) -> bool {
     common_name == SIGNER_NAME && organization == SIGNER_ORG
@@ -77,15 +79,15 @@ pub fn is_installed() -> bool {
 }
 
 /// Check that `path` carries a valid embedded signature of the PawnIO author.
-/// No network: revocation lists are not fetched (the exact bytes are pinned by
-/// hash before this is called).
+/// Revocation lists are not fetched: the exact bytes are pinned by hash before
+/// this is called.
 #[cfg(windows)]
 pub fn verify(path: &Path) -> Result<(), SetupError> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Security::Cryptography::{CertGetNameStringW, CERT_CONTEXT, CERT_NAME_ATTR_TYPE};
     use windows_sys::Win32::Security::WinTrust::{
         WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA,
-        WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE,
+        WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE,
         WTD_STATEACTION_VERIFY, WTD_UI_NONE,
     };
     const OID_COMMON_NAME: &[u8] = b"2.5.4.3\0";
@@ -109,7 +111,6 @@ pub fn verify(path: &Path) -> Result<(), SetupError> {
         data.dwUnionChoice = WTD_CHOICE_FILE;
         data.Anonymous = WINTRUST_DATA_0 { pFile: &mut file };
         data.dwStateAction = WTD_STATEACTION_VERIFY;
-        data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
         let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
         let status = WinVerifyTrust(std::ptr::null_mut(), &mut action, (&mut data as *mut WINTRUST_DATA).cast());
 
@@ -140,12 +141,14 @@ pub fn verify(path: &Path) -> Result<(), SetupError> {
 }
 
 /// Run the installer silently; its exit code, or None if it did not start or
-/// had to be stopped.
+/// had to be stopped. It works in `work`, a folder only administrators can
+/// write to, also for its temporary files: the folder and TEMP we were started
+/// with belong to the user.
 #[cfg(windows)]
-fn run_silent(exe: &Path) -> Option<i32> {
+fn run_silent(exe: &Path, work: &Path) -> Option<i32> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut child = std::process::Command::new(exe).args(["-install", "-silent"]).creation_flags(CREATE_NO_WINDOW).spawn().ok()?;
+    let mut child = std::process::Command::new(exe).args(["-install", "-silent"]).current_dir(work).env("TEMP", work).env("TMP", work).creation_flags(CREATE_NO_WINDOW).spawn().ok()?;
     let started = std::time::Instant::now();
     loop {
         match child.try_wait() {
@@ -168,7 +171,13 @@ pub fn install(staged: &Path, dir: &Path) -> Result<bool, SetupError> {
     let bytes = checked_bytes(staged, SIZE, SHA256)?;
     let copy = dir.join(SETUP_FILE);
     crate::files::write_replace(&copy, &bytes).map_err(|_| SetupError::Io)?;
-    let result = verify(&copy).and_then(|()| run_silent(&copy).ok_or(SetupError::Io)).and_then(exit_meaning);
+    let work = dir.join(WORK_DIR);
+    let _ = std::fs::remove_dir_all(&work);
+    let result = verify(&copy)
+        .and_then(|()| std::fs::create_dir(&work).map_err(|_| SetupError::Io))
+        .and_then(|()| run_silent(&copy, &work).ok_or(SetupError::Io))
+        .and_then(exit_meaning);
+    let _ = std::fs::remove_dir_all(&work);
     let _ = std::fs::remove_file(&copy);
     result
 }

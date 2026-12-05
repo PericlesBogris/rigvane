@@ -88,8 +88,7 @@ The driver it uses is [PawnIO](https://pawnio.eu), signed and open source. If Pa
 is not on your PC yet, VitalPane downloads its official installer (3.4 MB) from the
 [author's GitHub releases](https://github.com/namazso/PawnIO.Setup/releases), and the
 elevated step runs it only if it is exactly the release VitalPane was built for
-(SHA-256) and carries the author's valid digital signature. Nothing else is downloaded,
-and you can also install PawnIO yourself first.
+(SHA-256) and carries the author's valid digital signature. You can also install PawnIO yourself first; then nothing is downloaded.
 
 Enabling then copies `VitalPaneSensor.exe` and the PawnIO module `AMDFamily17.bin` to
 `C:\Program Files\VitalPane\` and registers the `VitalPaneSensor` service
