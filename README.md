@@ -1,9 +1,10 @@
 <div align="center">
 
-<img src="assets/screenshots/hero.png" alt="VitalPane widgets on a desktop: two Card widgets with network graph, CPU, GPU, RAM, VRAM, ping and server status, and two Compact widgets">
+<img src="assets/screenshots/hero.png" alt="VitalPane widgets on a desktop: two Card widgets with network graph, CPU, GPU, RAM, VRAM, ping and server status, and two Compact widgets. Network per app, CPU temperature and watts, FPS in games, speed test, ping and server uptime">
 
-Network speed, CPU, GPU, RAM and VRAM usage, CPU and GPU temperatures, ping, and
-whether your servers are up. Right on your desktop, from a single native exe.
+Network speed and which programs use it, CPU, GPU, RAM and VRAM, CPU and GPU
+temperatures and power, FPS in your games, a speed test, ping, and whether your
+servers are up. Right on your desktop, from a single native exe.
 
 [![Latest release](https://img.shields.io/github/v/release/PericlesBogris/vitalpane?label=download&color=4fc3f7)](https://github.com/PericlesBogris/vitalpane/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/PericlesBogris/vitalpane/total?color=4cd964)](https://github.com/PericlesBogris/vitalpane/releases)
@@ -19,12 +20,16 @@ whether your servers are up. Right on your desktop, from a single native exe.
 
 ## Why VitalPane
 
-- **One file, no installer.** Download `VitalPane.exe`, run it, done.
-- **Real CPU temperature on AMD Ryzen and Intel Core** without keeping LibreHardwareMonitor running in the background.
+- **One file, no installer.** Download `VitalPane.exe` (about 9 MB), run it, done.
+- **One widget instead of three tools.** What usually takes a Rainmeter skin, a hardware monitor running in the background and an FPS overlay.
+- **Real CPU temperature and power on AMD Ryzen and Intel Core** without keeping LibreHardwareMonitor running in the background.
 - **FPS in your games.** Frame rate and 1% low of the full-screen game in front, with no overlay injected into the game.
+- **See who is using your connection.** Hover over the network speed for the programs downloading and uploading the most.
+- **Speed test built in**, with your earlier results kept.
 - **Server monitoring built in.** Watch your sites over HTTP, TCP or ping and get a Windows notification when one goes down.
 - **Stays out of the way.** Transparent, optionally click-through, always on top, lives in the tray.
 - **Native and light.** Rust and egui. No Electron, no browser engine.
+- **Private.** No account and no telemetry. It connects only to what you set up (your servers, the ping host, your notifications), to GitHub for updates (and for the PawnIO driver if you install the sensor), and to Cloudflare when you run a speed test.
 - **Open source**, MIT licensed, built and released by GitHub Actions from this repository.
 
 ## Styles and themes
