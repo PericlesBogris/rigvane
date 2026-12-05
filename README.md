@@ -166,18 +166,3 @@ Third-party components:
   downloaded from its author when you enable the sensor.
 - Rust crates (egui, eframe, sysinfo, windows-rs and others) under their own licenses,
   listed in `Cargo.lock`.
-
----
-
-## Ελληνικά
-
-Το VitalPane είναι διάφανο widget για Windows που δείχνει ταχύτητα δικτύου,
-χρήση CPU/GPU/RAM, θερμοκρασίες, ping και την κατάσταση servers και sites.
-Κατέβασε το `VitalPane.exe` από τα [Releases](https://github.com/PericlesBogris/vitalpane/releases/latest).
-Αν τα Windows εμφανίσουν προειδοποίηση SmartScreen, πάτησε «Περισσότερες πληροφορίες → Εκτέλεση».
-
-Αν τα Windows είναι στα ελληνικά, το VitalPane ξεκινά στα ελληνικά. Αλλιώς η γλώσσα αλλάζει από Settings → Appearance → Language → Ελληνικά.
-
-Για θερμοκρασία CPU (AMD Ryzen, Intel Core): Ρυθμίσεις → «Τι δείχνει» → «Ενεργοποίηση θερμοκρασίας CPU».
-Αν λείπει ο driver [PawnIO](https://pawnio.eu), το VitalPane τον κατεβάζει από το GitHub
-του δημιουργού του, ελέγχει την ψηφιακή υπογραφή του και τον εγκαθιστά, με μία έγκριση των Windows.
