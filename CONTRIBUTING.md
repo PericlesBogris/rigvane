@@ -30,7 +30,7 @@ cargo test --workspace     # all tests
 `cargo run -p vitalpane` starts the widget without the embedded sensor, which is
 enough for most UI work.
 
-For screenshots, `cargo run -p vitalpane -- --demo <style> <theme> [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers]`
+For screenshots, `cargo run -p vitalpane -- --demo <style> <theme> [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--history]`
 starts an extra copy with sample servers and its own throw-away settings. It leaves your
 running VitalPane, its settings and its autostart alone. The README images were made this way.
 
@@ -39,9 +39,9 @@ running VitalPane, its settings and its autostart alone. The README images were 
 | Folder | What lives there |
 |---|---|
 | `app/` | The widget: egui UI, network, system and ping probes, settings, tray, updates |
-| `sensor/` | VitalPane Sensor, the small Windows service that reads the Ryzen CPU temperature through PawnIO |
+| `sensor/` | VitalPane Sensor, the small Windows service that reads the CPU temperature (AMD Ryzen, Intel Core) through PawnIO |
 | `proto/` | What the two share: the pipe protocol, CPU detection, hashing |
-| `third_party/PawnIO/` | The signed PawnIO module (LGPL-2.1-or-later) |
+| `third_party/PawnIO/` | The signed PawnIO modules (LGPL-2.1-or-later) |
 
 ## Pull requests
 

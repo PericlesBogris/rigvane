@@ -5,16 +5,16 @@ use std::time::{Duration, Instant};
 
 use vitalpane_proto::{tdie_offset, Reading, Status};
 
-use vitalpane_proto::cpu::cpu_identity;
+use vitalpane_proto::cpu::{cpu_identity, cpu_kind, CpuKind};
 use crate::pawnio::{pawnio_dll_path, PawnIo};
 use crate::pci_mutex::PciMutex;
-use crate::{decode_family_model, held_reading, is_supported, sample, Sample, SmnReader};
+use crate::{decode_family_model, held_reading, sample, sample_intel, MsrReader, Sample, SmnReader};
 
 const RETRY: Duration = Duration::from_secs(30);
 
 pub struct Engine {
     module: PathBuf,
-    supported: bool,
+    kind: Option<CpuKind>,
     offset: f32,
     lock: Option<PciMutex>,
     io: Option<PawnIo>,
@@ -26,13 +26,13 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// `module` is the path of AMDFamily17.bin.
+    /// `module` is the path of the PawnIO module for this CPU.
     pub fn new(module: PathBuf) -> Self {
         let (vendor, brand, eax) = cpu_identity();
         let (family, _) = decode_family_model(eax);
         Self {
             module,
-            supported: is_supported(&vendor, family),
+            kind: cpu_kind(&vendor, family),
             offset: tdie_offset(&brand),
             lock: PciMutex::new(),
             io: None,
@@ -78,8 +78,17 @@ impl Engine {
     /// The reading to publish now (the previous one when the bus was busy).
     pub fn tick(&mut self) -> Reading {
         let version = env!("CARGO_PKG_VERSION").to_string();
-        if !self.supported {
+        let Some(kind) = self.kind else {
             return Reading { version, status: Status::Unsupported, cpu_c: None, detail: "This CPU is not supported.".into() };
+        };
+        if kind == CpuKind::Intel {
+            // MSRs are read on the CPU itself: no PCI bus lock is involved.
+            self.connect();
+            let mut r = sample_intel(self.io.as_mut().map(|io| io as &mut dyn MsrReader), self.no_backend.clone());
+            if self.io.is_none() {
+                r.detail = self.detail.clone();
+            }
+            return self.publish(r);
         }
         if self.lock.is_none() {
             // Another tool may have created it with rights we lack; try again each tick.
@@ -100,7 +109,11 @@ impl Engine {
                 r
             }
         };
-        // A failing driver gets reopened on the next retry.
+        self.publish(r)
+    }
+
+    /// Remember the reading; a failing driver gets reopened on the next retry.
+    fn publish(&mut self, r: Reading) -> Reading {
         if r.status == Status::Error && self.io.is_some() {
             self.io = None;
             self.last_try = Some(Instant::now());

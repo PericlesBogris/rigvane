@@ -24,12 +24,10 @@ const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
 const ERROR_SERVICE_CANNOT_ACCEPT_CTRL: i32 = 1061;
 const ERROR_SERVICE_NOT_ACTIVE: i32 = 1062;
 
-/// AMDFamily17.bin next to the executable.
+/// The PawnIO module for this PC's CPU, next to the executable.
 pub fn module_path() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("AMDFamily17.bin")))
-        .unwrap_or_else(|| PathBuf::from("AMDFamily17.bin"))
+    let file = crate::files::module_file(vitalpane_proto::cpu::this_cpu_kind());
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(file))).unwrap_or_else(|| PathBuf::from(file))
 }
 
 fn not_found(e: &windows_service::Error) -> bool {

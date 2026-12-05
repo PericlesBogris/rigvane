@@ -8,7 +8,7 @@ use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 
-use crate::SmnReader;
+use crate::{MsrReader, SmnReader};
 
 type Handle = *mut c_void;
 type HResult = i32;
@@ -31,7 +31,7 @@ pub fn pawnio_dll_path() -> Option<PathBuf> {
     dll.is_file().then_some(dll)
 }
 
-/// An open PawnIO executor with the AMDFamily17 module loaded.
+/// An open PawnIO executor with one module loaded (AMDFamily17 or IntelMSR).
 pub struct PawnIo {
     lib: HMODULE,
     handle: Handle,
@@ -85,21 +85,34 @@ impl PawnIo {
     }
 }
 
-impl SmnReader for PawnIo {
-    fn read_smn(&mut self, addr: u32) -> Result<u32, String> {
-        let input = [addr as u64];
+impl PawnIo {
+    /// Call a module function that takes one value and returns one. `name` ends in NUL.
+    fn read_one(&mut self, name: &'static [u8], arg: u64) -> Result<u64, String> {
+        let label = || String::from_utf8_lossy(&name[..name.len() - 1]).into_owned();
+        let input = [arg];
         let mut out = [0u64; 1];
         let mut n = 0usize;
-        let hr = unsafe {
-            (self.exec)(self.handle, b"ioctl_read_smn\0".as_ptr(), input.as_ptr(), 1, out.as_mut_ptr(), 1, &mut n)
-        };
+        let hr = unsafe { (self.exec)(self.handle, name.as_ptr(), input.as_ptr(), 1, out.as_mut_ptr(), 1, &mut n) };
         if hr < 0 {
-            return Err(format!("ioctl_read_smn 0x{hr:08X}"));
+            return Err(format!("{} 0x{hr:08X}", label()));
         }
         if n < 1 {
-            return Err("ioctl_read_smn: no value".into());
+            return Err(format!("{}: no value", label()));
         }
-        Ok(out[0] as u32)
+        Ok(out[0])
+    }
+}
+
+impl SmnReader for PawnIo {
+    fn read_smn(&mut self, addr: u32) -> Result<u32, String> {
+        self.read_one(b"ioctl_read_smn\0", addr as u64).map(|v| v as u32)
+    }
+}
+
+/// Only ever reads: the sensor never calls the module's write function.
+impl MsrReader for PawnIo {
+    fn read_msr(&mut self, msr: u32) -> Result<u64, String> {
+        self.read_one(b"ioctl_read_msr\0", msr as u64)
     }
 }
 

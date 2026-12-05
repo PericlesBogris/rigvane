@@ -11,6 +11,45 @@ pub trait SmnReader {
     fn read_smn(&mut self, addr: u32) -> Result<u32, String>;
 }
 
+/// Reads a model-specific register of an Intel CPU.
+pub trait MsrReader {
+    fn read_msr(&mut self, msr: u32) -> Result<u64, String>;
+}
+
+/// One sample on an Intel CPU: the package temperature, or the current core's
+/// on CPUs without a package sensor. `reader` is `None` when PawnIO is not
+/// usable; the reading then carries `no_backend` as its status.
+pub fn sample_intel(reader: Option<&mut dyn MsrReader>, no_backend: Status) -> Reading {
+    use vitalpane_proto::cpu::{intel_temp, intel_tjmax, MSR_PACKAGE_THERM_STATUS, MSR_TEMPERATURE_TARGET, MSR_THERM_STATUS};
+    let mk = |status, cpu_c, detail: String| Reading {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        status,
+        cpu_c,
+        detail,
+    };
+    let Some(reader) = reader else {
+        return mk(no_backend, None, String::new());
+    };
+    // Old CPUs lack the target register; they use 100 °C.
+    let tjmax = reader.read_msr(MSR_TEMPERATURE_TARGET).map(intel_tjmax).unwrap_or(100.0);
+    let package = reader.read_msr(MSR_PACKAGE_THERM_STATUS).ok().and_then(|v| intel_temp(tjmax, v, false)).filter(|t| plausible(*t));
+    let t = match package {
+        Some(t) => t,
+        None => match reader.read_msr(MSR_THERM_STATUS) {
+            Err(e) => return mk(Status::Error, None, e),
+            Ok(v) => match intel_temp(tjmax, v, true) {
+                Some(t) => t,
+                None => return mk(Status::Error, None, "the CPU reports no valid temperature".into()),
+            },
+        },
+    };
+    if plausible(t) {
+        mk(Status::Ok, Some(t), String::new())
+    } else {
+        mk(Status::Error, None, format!("value out of range: {t:.1}"))
+    }
+}
+
 /// The PCI config space lock shared with other monitoring tools.
 pub trait BusLock {
     /// Run `f` holding the lock; `None` if it could not be taken in time.
@@ -108,6 +147,37 @@ mod tests {
     fn ok_reading(t: f32) -> Reading {
         Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(t), detail: String::new() }
     }
+    /// Answers from a table of (msr, value); anything else fails.
+    struct FakeMsr(Vec<(u32, u64)>);
+    impl MsrReader for FakeMsr {
+        fn read_msr(&mut self, msr: u32) -> Result<u64, String> {
+            self.0.iter().find(|(m, _)| *m == msr).map(|(_, v)| *v).ok_or_else(|| format!("msr 0x{msr:X} failed"))
+        }
+    }
+
+    #[test]
+    fn intel_reads_the_package_temperature() {
+        let mut r = FakeMsr(vec![(0x1A2, 100 << 16), (0x1B1, 38 << 16), (0x19C, (1 << 31) | (60 << 16))]);
+        let s = sample_intel(Some(&mut r), Status::NoPawnio);
+        assert_eq!((s.status, s.cpu_c), (Status::Ok, Some(62.0)));
+    }
+    #[test]
+    fn intel_falls_back_to_the_core_and_to_100_degrees() {
+        // no target register, no package register
+        let mut r = FakeMsr(vec![(0x19C, (1 << 31) | (60 << 16))]);
+        assert_eq!(sample_intel(Some(&mut r), Status::NoPawnio).cpu_c, Some(40.0));
+    }
+    #[test]
+    fn intel_reports_an_invalid_or_failed_reading() {
+        let mut r = FakeMsr(vec![(0x1A2, 100 << 16), (0x19C, 60 << 16)]);
+        let s = sample_intel(Some(&mut r), Status::NoPawnio);
+        assert_eq!((s.status, s.cpu_c), (Status::Error, None));
+        let mut r = FakeMsr(vec![]);
+        let s = sample_intel(Some(&mut r), Status::NoPawnio);
+        assert_eq!((s.status.clone(), s.detail.as_str()), (Status::Error, "msr 0x19C failed"));
+        assert_eq!(sample_intel(None, Status::NoPawnio).status, Status::NoPawnio);
+    }
+
     #[test]
     fn held_reading_keeps_recent_value() {
         let r = held_reading(Some((ok_reading(50.0), std::time::Duration::from_secs(4))));

@@ -844,7 +844,7 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
     row(
         ui,
         "VitalPane Sensor",
-        Some(t("A small Windows service that only reads the AMD Ryzen temperature through PawnIO. The widget itself stays without administrator rights.", "Μικρή υπηρεσία των Windows που διαβάζει μόνο τη θερμοκρασία του AMD Ryzen μέσω PawnIO. Το widget μένει χωρίς δικαιώματα διαχειριστή.")),
+        Some(t("A small Windows service that only reads the CPU temperature (AMD Ryzen, Intel Core) through PawnIO. The widget itself stays without administrator rights.", "Μικρή υπηρεσία των Windows που διαβάζει μόνο τη θερμοκρασία του επεξεργαστή (AMD Ryzen, Intel Core) μέσω PawnIO. Το widget μένει χωρίς δικαιώματα διαχειριστή.")),
         |ui| pill(ui, &status, col),
     );
     ui.add_space(6.0);
@@ -910,8 +910,8 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
             ic::INFO,
             ACCENT,
             t(
-                "The sensor reads AMD Ryzen and Threadripper CPUs (family 17h to 1Ah). On other CPUs VitalPane takes the temperature from LibreHardwareMonitor if it is running.",
-                "Ο αισθητήρας διαβάζει AMD Ryzen και Threadripper (family 17h έως 1Ah). Σε άλλους επεξεργαστές το VitalPane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει.",
+                "The sensor reads AMD Ryzen and Threadripper (family 17h to 1Ah) and Intel Core CPUs. On other CPUs VitalPane takes the temperature from LibreHardwareMonitor if it is running.",
+                "Ο αισθητήρας διαβάζει AMD Ryzen και Threadripper (family 17h έως 1Ah) και Intel Core. Σε άλλους επεξεργαστές το VitalPane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει.",
             ),
         ),
         SensorView::NotInstalled => note(

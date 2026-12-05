@@ -8,16 +8,63 @@ pub fn decode_family_model(eax: u32) -> (u32, u32) {
     (family, model)
 }
 
-/// CPUs the AMDFamily17 module accepts (AMD family 17h to 1Ah).
+/// How VitalPane Sensor reads a CPU's temperature.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CpuKind {
+    /// AMD family 17h to 1Ah, through the AMDFamily17 module.
+    Amd17,
+    /// Intel Core and newer (family 6 and up), through the IntelMSR module.
+    Intel,
+}
+
+pub fn cpu_kind(vendor: &str, family: u32) -> Option<CpuKind> {
+    match vendor {
+        "AuthenticAMD" if (0x17..=0x1A).contains(&family) => Some(CpuKind::Amd17),
+        "GenuineIntel" if family >= 6 => Some(CpuKind::Intel),
+        _ => None,
+    }
+}
+
+/// CPUs the sensor can read.
 pub fn is_supported(vendor: &str, family: u32) -> bool {
-    vendor == "AuthenticAMD" && (0x17..=0x1A).contains(&family)
+    cpu_kind(vendor, family).is_some()
+}
+
+/// Intel MSRs the sensor reads.
+pub const MSR_TEMPERATURE_TARGET: u32 = 0x1A2;
+pub const MSR_PACKAGE_THERM_STATUS: u32 = 0x1B1;
+pub const MSR_THERM_STATUS: u32 = 0x19C;
+
+/// TjMax in °C from MSR_TEMPERATURE_TARGET (bits 23:16); 100 when the CPU does not say.
+pub fn intel_tjmax(target: u64) -> f32 {
+    match (target >> 16) & 0xFF {
+        0 => 100.0,
+        t => t as f32,
+    }
+}
+
+/// Temperature from IA32_THERM_STATUS or IA32_PACKAGE_THERM_STATUS: the digital
+/// readout (bits 22:16) is how far below TjMax the CPU is. `None` when the
+/// register says the reading is not valid (bit 31; the package register has no
+/// such bit and always counts).
+pub fn intel_temp(tjmax: f32, status: u64, has_valid_bit: bool) -> Option<f32> {
+    if has_valid_bit && status & (1 << 31) == 0 {
+        return None;
+    }
+    Some(tjmax - ((status >> 16) & 0x7F) as f32)
 }
 
 /// True on this PC's CPU.
 #[cfg(target_arch = "x86_64")]
 pub fn this_cpu_supported() -> bool {
+    this_cpu_kind().is_some()
+}
+
+/// This PC's CPU, when the sensor can read it.
+#[cfg(target_arch = "x86_64")]
+pub fn this_cpu_kind() -> Option<CpuKind> {
     let (vendor, _, eax) = cpu_identity();
-    is_supported(&vendor, decode_family_model(eax).0)
+    cpu_kind(&vendor, decode_family_model(eax).0)
 }
 
 
@@ -62,6 +109,30 @@ mod tests {
         assert!(is_supported("AuthenticAMD", 0x17));
         assert!(!is_supported("AuthenticAMD", 0x16));
         assert!(!is_supported("AuthenticAMD", 0x1B));
-        assert!(!is_supported("GenuineIntel", 0x1A));
+        assert!(!is_supported("HygonGenuine", 0x18));
+    }
+    #[test]
+    fn kinds() {
+        assert_eq!(cpu_kind("AuthenticAMD", 0x19), Some(CpuKind::Amd17));
+        assert_eq!(cpu_kind("GenuineIntel", 6), Some(CpuKind::Intel));
+        assert_eq!(cpu_kind("GenuineIntel", 0x13), Some(CpuKind::Intel));
+        assert_eq!(cpu_kind("GenuineIntel", 5), None);
+    }
+    #[test]
+    fn intel_tjmax_from_the_target_register() {
+        assert_eq!(intel_tjmax(100 << 16), 100.0);
+        assert_eq!(intel_tjmax((90 << 16) | 0xFF00_0000_0000 | 0x3F00_0000), 90.0);
+        assert_eq!(intel_tjmax(0), 100.0);
+    }
+    #[test]
+    fn intel_temperature_is_tjmax_minus_the_readout() {
+        // readout 45 below a TjMax of 100, valid bit set
+        assert_eq!(intel_temp(100.0, (1 << 31) | (45 << 16), true), Some(55.0));
+        // other bits (status flags, resolution) do not disturb it
+        assert_eq!(intel_temp(105.0, (1 << 31) | (0x8 << 27) | (20 << 16) | 0xFFFF, true), Some(85.0));
+        // core register without the valid bit: no reading
+        assert_eq!(intel_temp(100.0, 45 << 16, true), None);
+        // package register has no valid bit
+        assert_eq!(intel_temp(100.0, 45 << 16, false), Some(55.0));
     }
 }

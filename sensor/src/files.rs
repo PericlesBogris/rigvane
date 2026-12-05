@@ -6,17 +6,40 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const SENSOR_FILE: &str = "VitalPaneSensor.exe";
-pub const MODULE_FILE: &str = "AMDFamily17.bin";
+pub const AMD_MODULE_FILE: &str = "AMDFamily17.bin";
+pub const INTEL_MODULE_FILE: &str = "IntelMSR.bin";
 
-/// The signed AMDFamily17 PawnIO module, embedded in the sensor.
-pub const MODULE_BIN: &[u8] = include_bytes!("../../third_party/PawnIO/AMDFamily17.bin");
+/// The signed PawnIO modules embedded in the sensor: (file name, bytes).
+/// Both are installed; the service loads the one for this PC's CPU.
+pub const MODULES: [(&str, &[u8]); 2] = [
+    (AMD_MODULE_FILE, include_bytes!("../../third_party/PawnIO/AMDFamily17.bin")),
+    (INTEL_MODULE_FILE, include_bytes!("../../third_party/PawnIO/IntelMSR.bin")),
+];
+
+/// The module file for a CPU (the AMD one when the CPU is not supported, as before).
+pub fn module_file(kind: Option<vitalpane_proto::cpu::CpuKind>) -> &'static str {
+    match kind {
+        Some(vitalpane_proto::cpu::CpuKind::Intel) => INTEL_MODULE_FILE,
+        _ => AMD_MODULE_FILE,
+    }
+}
 
 /// Files of ours in the install folder, temporary `.new` copies included.
 /// Copy of the previous sensor kept during an upgrade.
 pub const BACKUP_FILE: &str = "VitalPaneSensor.old";
 
 /// Files of ours in the install folder, temporary copies included.
-const OURS: [&str; 7] = [SENSOR_FILE, MODULE_FILE, "VitalPaneSensor.new", "AMDFamily17.new", BACKUP_FILE, "PawnIO_setup.exe", "PawnIO_setup.new"];
+const OURS: [&str; 9] = [
+    SENSOR_FILE,
+    AMD_MODULE_FILE,
+    INTEL_MODULE_FILE,
+    "VitalPaneSensor.new",
+    "AMDFamily17.new",
+    "IntelMSR.new",
+    BACKUP_FILE,
+    "PawnIO_setup.exe",
+    "PawnIO_setup.new",
+];
 
 /// True when `bytes` hash to `expected` (hex SHA-256, any case).
 pub fn sha256_matches(bytes: &[u8], expected: &str) -> bool {
@@ -111,7 +134,22 @@ mod tests {
         assert!(!sha256_matches(b"sensor", ""));
     }
     #[test]
-    fn module_is_embedded() {
-        assert!(MODULE_BIN.len() > 1000);
+    fn modules_are_the_pinned_official_builds() {
+        // PawnIO.Modules 0.2.12; see third_party/PawnIO/README.md
+        let expected = [
+            (AMD_MODULE_FILE, "dae74615761b78bdf064dfb3e136252ddcc6fc727d88f14738d0e5800d427a91"),
+            (INTEL_MODULE_FILE, "30a5a302283de1e080dfee99e686eca91d7e53e911095cb91a320fb961f1ce12"),
+        ];
+        for ((name, bytes), (want_name, want_hash)) in MODULES.iter().zip(expected) {
+            assert_eq!(*name, want_name);
+            assert!(sha256_matches(bytes, want_hash), "{name}");
+        }
+    }
+    #[test]
+    fn each_cpu_gets_its_module() {
+        use vitalpane_proto::cpu::CpuKind;
+        assert_eq!(module_file(Some(CpuKind::Intel)), "IntelMSR.bin");
+        assert_eq!(module_file(Some(CpuKind::Amd17)), "AMDFamily17.bin");
+        assert_eq!(module_file(None), "AMDFamily17.bin");
     }
 }

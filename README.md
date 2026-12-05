@@ -11,7 +11,7 @@ whether your servers are up. Right on your desktop, from a single native exe.
 [![License: MIT](https://img.shields.io/github/license/PericlesBogris/vitalpane)](LICENSE)
 [![Build](https://img.shields.io/github/actions/workflow/status/PericlesBogris/vitalpane/release.yml?label=build)](https://github.com/PericlesBogris/vitalpane/actions)
 
-[**Download VitalPane.exe**](https://github.com/PericlesBogris/vitalpane/releases/latest) · [Features](#features) · [Ryzen temperature](#cpu-temperature-on-amd-ryzen) · [Build](#build-from-source)
+[**Download VitalPane.exe**](https://github.com/PericlesBogris/vitalpane/releases/latest) · [Features](#features) · [CPU temperature](#cpu-temperature) · [Build](#build-from-source)
 
 </div>
 
@@ -20,7 +20,7 @@ whether your servers are up. Right on your desktop, from a single native exe.
 ## Why VitalPane
 
 - **One file, no installer.** Download `VitalPane.exe`, run it, done.
-- **Real Ryzen CPU temperature** without keeping LibreHardwareMonitor running in the background.
+- **Real CPU temperature on AMD Ryzen and Intel Core** without keeping LibreHardwareMonitor running in the background.
 - **Server monitoring built in.** Watch your sites over HTTP, TCP or ping and get a Windows notification when one goes down.
 - **Stays out of the way.** Transparent, optionally click-through, always on top, lives in the tray.
 - **Native and light.** Rust and egui. No Electron, no browser engine.
@@ -52,11 +52,12 @@ whether your servers are up. Right on your desktop, from a single native exe.
 | **Network** | Live download and upload with a graph, session totals and peaks, MB/s or Mbps, adapter choice (virtual adapters skipped automatically) |
 | **System** | CPU, GPU (NVIDIA, AMD and Intel), RAM and VRAM usage, disk space and speed, battery on laptops |
 | **Who is using it** | Hover over CPU, RAM or GPU to see the five busiest programs; hover over the disk for every drive |
-| **Temperatures** | CPU on AMD Ryzen through the optional VitalPane Sensor, GPU on NVIDIA cards |
+| **Temperatures** | CPU on AMD Ryzen and Intel Core through the optional VitalPane Sensor, GPU on NVIDIA cards |
+| **History** | Graphs of network, CPU, GPU, RAM, temperatures and ping over the last 5 minutes to 24 hours |
 | **Ping** | Latency graph and packet loss to any host |
 | **Servers & sites** | HTTP, TCP (`host:port`) and ping checks, notifications when a site goes down or comes back |
 | **Alerts** | High CPU or GPU temperature, high ping or packet loss |
-| **Looks** | Styles: Minimal, Compact, Card, Strip. Themes: Glass, Midnight, Neon, Forge, Mono, Light |
+| **Looks** | Styles: Minimal, Compact, Card, Strip. Themes: Glass, Midnight, Neon, Forge, Mono, Light, or Auto to follow Windows. Your own graph colours and your own order of the items |
 | **Placement** | 9 preset positions (taskbar aware) or drag it anywhere |
 | **Control** | Opacity, size, corners, always on top, click-through, start with Windows, global shortcuts |
 | **Languages** | English and Greek |
@@ -76,9 +77,9 @@ The exe is not code-signed yet, so Windows SmartScreen may say it comes from an
 unknown publisher. Choose **More info → Run anyway** if you trust this
 repository, or [build it yourself](#build-from-source).
 
-## CPU temperature on AMD Ryzen
+## CPU temperature
 
-Windows does not give normal programs the CPU temperature of Ryzen processors.
+Windows does not give normal programs the CPU temperature of Ryzen or Intel Core processors.
 Reading it takes a kernel driver and administrator rights. VitalPane keeps the
 widget itself unprivileged and moves that one job into a tiny Windows service:
 
@@ -90,11 +91,11 @@ is not on your PC yet, VitalPane downloads its official installer (3.4 MB) from 
 elevated step runs it only if it is exactly the release VitalPane was built for
 (SHA-256) and carries the author's valid digital signature. You can also install PawnIO yourself first; then nothing is downloaded.
 
-Enabling then copies `VitalPaneSensor.exe` and the PawnIO module `AMDFamily17.bin` to
-`C:\Program Files\VitalPane\` and registers the `VitalPaneSensor` service
+Enabling then copies `VitalPaneSensor.exe` and the PawnIO modules `AMDFamily17.bin` and
+`IntelMSR.bin` to `C:\Program Files\VitalPane\` and registers the `VitalPaneSensor` service
 (LocalSystem, starts with Windows, restarts itself if it fails). The service
-only reads the CPU temperature register (AMD family 17h to 1Ah: Ryzen,
-Threadripper) and writes the value to a local, read-only named pipe. It makes no
+only reads the CPU temperature registers (AMD family 17h to 1Ah: Ryzen,
+Threadripper; Intel Core and newer) and writes the value to a local, read-only named pipe. It makes no
 network connections and accepts no input. It loads only Windows' own DLLs and PawnIO.
 (The PawnIO download above is done by the widget, not by the service.)
 
@@ -109,8 +110,12 @@ sc.exe delete VitalPaneSensor
 Remove-Item "$env:ProgramFiles\VitalPane" -Recurse
 ```
 
-Intel CPUs and PCs without the sensor: VitalPane reads the CPU temperature from
+Other CPUs and PCs without the sensor: VitalPane reads the CPU temperature from
 LibreHardwareMonitor or OpenHardwareMonitor when one of them is running.
+
+Intel support is new in 1.2.0 and was written without an Intel PC at hand. If the
+temperature looks wrong on yours, please [open an issue](https://github.com/PericlesBogris/vitalpane/issues/new/choose)
+with your CPU model.
 
 ## Build from source
 
@@ -142,7 +147,7 @@ MIT, see [LICENSE](LICENSE).
 
 Third-party components:
 
-- `third_party/PawnIO/AMDFamily17.bin`: PawnIO module, LGPL-2.1-or-later, see
+- `third_party/PawnIO/AMDFamily17.bin` and `IntelMSR.bin`: PawnIO modules, LGPL-2.1-or-later, see
   [third_party/PawnIO](third_party/PawnIO). The PawnIO driver itself is not included: it is
   downloaded from its author when you enable the sensor.
 - Rust crates (egui, eframe, sysinfo, windows-rs and others) under their own licenses,
@@ -159,6 +164,6 @@ Third-party components:
 
 Η γλώσσα αλλάζει από Settings → Appearance → Language → Ελληνικά.
 
-Για θερμοκρασία Ryzen: Ρυθμίσεις → «Τι δείχνει» → «Ενεργοποίηση θερμοκρασίας CPU».
+Για θερμοκρασία CPU (AMD Ryzen, Intel Core): Ρυθμίσεις → «Τι δείχνει» → «Ενεργοποίηση θερμοκρασίας CPU».
 Αν λείπει ο driver [PawnIO](https://pawnio.eu), το VitalPane τον κατεβάζει από το GitHub
 του δημιουργού του, ελέγχει την ψηφιακή υπογραφή του και τον εγκαθιστά, με μία έγκριση των Windows.
