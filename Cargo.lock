@@ -3468,6 +3468,7 @@ dependencies = [
  "egui",
  "global-hotkey",
  "nvml-wrapper",
+ "ron",
  "serde",
  "serde_json",
  "sysinfo",

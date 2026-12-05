@@ -574,13 +574,17 @@ fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
     });
 
     group(ui, t("Theme", "Θέμα"));
-    let cols = if ui.available_width() > 600.0 { Theme::ALL.len() } else { 4 };
+    let cols = if ui.available_width() > 600.0 { Theme::ALL.len() + 1 } else { 4 };
     let tw = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
     egui::Grid::new("themes").spacing(vec2(gap, gap)).show(ui, |ui| {
-        for (i, th) in Theme::ALL.iter().enumerate() {
+        // The six themes, then "Auto" (follow Windows).
+        let auto_now = Theme::auto(crate::settings::SYSTEM_LIGHT.load(Ordering::Relaxed));
+        for (i, choice) in Theme::ALL.iter().map(Some).chain(std::iter::once(None)).enumerate() {
+            let th = choice.unwrap_or(&auto_now);
             let pal = th.palette();
             let (rect, resp) = ui.allocate_exact_size(vec2(tw, 76.0), Sense::click());
-            let sel = s.theme == *th;
+            let sel = if choice.is_some() { !s.theme_auto && s.theme == *th } else { s.theme_auto };
+            let label = if choice.is_some() { th.name() } else { t("Auto", "Αυτόματο") };
             let p = ui.painter();
             p.rect_filled(rect, CornerRadius::same(10), pal.bg);
             let g = Rect::from_min_max(rect.left_top() + vec2(10.0, 12.0), rect.right_top() + vec2(-10.0, 40.0));
@@ -594,7 +598,7 @@ fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
                     .collect();
                 p.add(egui::Shape::line(pts, Stroke::new(1.8, *col)));
             }
-            p.text(pos2(rect.left() + 10.0, rect.bottom() - 9.0), Align2::LEFT_BOTTOM, th.name(), semibold(12.5), pal.text);
+            p.text(pos2(rect.left() + 10.0, rect.bottom() - 9.0), Align2::LEFT_BOTTOM, label, semibold(12.5), pal.text);
             p.rect_stroke(
                 rect,
                 CornerRadius::same(10),
@@ -608,7 +612,10 @@ fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
                 StrokeKind::Inside,
             );
             if resp.clicked() {
-                s.theme = *th;
+                s.theme_auto = choice.is_none();
+                if choice.is_some() {
+                    s.theme = *th;
+                }
             }
             if (i + 1) % cols == 0 {
                 ui.end_row();
@@ -617,7 +624,7 @@ fn page_appearance(ui: &mut Ui, s: &mut Settings, live: &Live) {
     });
 
     ui.add_space(6.0);
-    if s.theme == Theme::Auto {
+    if s.theme_auto {
         note(ui, ic::INFO, SUB, t("Auto follows Windows: Light in light mode, Glass in dark mode.", "Το Αυτόματο ακολουθεί τα Windows: Light στη φωτεινή λειτουργία, Glass στη σκούρα."));
     }
     row(ui, t("Your own colours", "Δικά σου χρώματα"), Some(t("Pick the download and upload colours instead of the theme's.", "Διάλεξε τα χρώματα για download και upload αντί για του θέματος.")), |ui| {

@@ -8,10 +8,11 @@ use crate::i18n::{t, Lang};
 /// Whether Windows is in light app mode; refreshed by the app every few seconds.
 pub static SYSTEM_LIGHT: AtomicBool = AtomicBool::new(false);
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Style {
     Minimal,
     Compact,
+    #[default]
     Card,
     Strip,
 }
@@ -36,16 +37,15 @@ impl Style {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Theme {
+    #[default]
     Glass,
     Midnight,
     Neon,
     Forge,
     Mono,
     Light,
-    /// Light or Glass, following the Windows app mode.
-    Auto,
 }
 
 pub struct Palette {
@@ -59,14 +59,13 @@ pub struct Palette {
 }
 
 impl Theme {
-    pub const ALL: [Theme; 7] = [
+    pub const ALL: [Theme; 6] = [
         Theme::Glass,
         Theme::Midnight,
         Theme::Neon,
         Theme::Forge,
         Theme::Mono,
         Theme::Light,
-        Theme::Auto,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -76,21 +75,20 @@ impl Theme {
             Theme::Forge => "Forge",
             Theme::Mono => "Mono",
             Theme::Light => "Light",
-            Theme::Auto => t("Auto", "Αυτόματο"),
+
         }
     }
-    /// The theme actually drawn: Auto becomes Light or Glass.
-    pub fn resolve(self, system_light: bool) -> Theme {
-        match self {
-            Theme::Auto if system_light => Theme::Light,
-            Theme::Auto => Theme::Glass,
-            other => other,
+    /// The theme for "follow Windows": Light in light mode, Glass in dark mode.
+    pub fn auto(system_light: bool) -> Theme {
+        if system_light {
+            Theme::Light
+        } else {
+            Theme::Glass
         }
     }
     pub fn palette(self) -> Palette {
         let c = Color32::from_rgb;
-        match self.resolve(SYSTEM_LIGHT.load(Ordering::Relaxed)) {
-            Theme::Auto => unreachable!("resolve never returns Auto"),
+        match self {
             Theme::Glass => Palette {
                 bg: c(18, 20, 26),
                 border: c(255, 255, 255),
@@ -149,7 +147,7 @@ impl Theme {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Anchor {
     TopLeft,
     TopCenter,
@@ -159,6 +157,7 @@ pub enum Anchor {
     MiddleRight,
     BottomLeft,
     BottomCenter,
+    #[default]
     BottomRight,
     Custom,
 }
@@ -200,23 +199,26 @@ impl Anchor {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Units {
+    #[default]
     Bytes,
     Bits,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 pub enum Iface {
     /// Physical adapters only (skips vEthernet, VPN, loopback…)
+    #[default]
     Auto,
     All,
     Named(String),
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TaskMgrButton {
     Off,
+    #[default]
     Hover,
     Always,
 }
@@ -267,27 +269,63 @@ impl Metric {
     }
 }
 
+/// A value that may have been written by a newer VitalPane.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Lenient<T> {
+    Known(T),
+    Unknown(serde::de::IgnoredAny),
+}
+
+/// Read a choice; one this version does not know becomes the default instead
+/// of making the whole settings file unreadable (which would reset everything).
+fn lenient<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
+    Ok(match Lenient::<T>::deserialize(d)? {
+        Lenient::Known(v) => v,
+        Lenient::Unknown(_) => T::default(),
+    })
+}
+
+/// Read a list of choices, leaving out the ones this version does not know.
+fn lenient_list<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
+    Ok(match Lenient::<Vec<Lenient<T>>>::deserialize(d)? {
+        Lenient::Known(v) => v.into_iter().filter_map(|x| if let Lenient::Known(x) = x { Some(x) } else { None }).collect(),
+        Lenient::Unknown(_) => Vec::new(),
+    })
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "lenient")]
     pub language: Lang,
+    #[serde(deserialize_with = "lenient")]
     pub style: Style,
+    #[serde(deserialize_with = "lenient")]
     pub theme: Theme,
+    /// Follow Windows (Light or Glass) instead of `theme`. Kept apart from
+    /// `theme` so that an older VitalPane can still read the file.
+    pub theme_auto: bool,
     /// Use `accent` and `accent2` instead of the theme's two graph colours.
     pub custom_colors: bool,
     pub accent: [u8; 3],
     pub accent2: [u8; 3],
     /// The user's own order in the Minimal, Compact and Strip styles; empty means the built-in one.
+    #[serde(deserialize_with = "lenient_list")]
     pub order: Vec<Metric>,
     /// The user's own order of the Card tiles; empty means the built-in one.
+    #[serde(deserialize_with = "lenient_list")]
     pub order_card: Vec<Metric>,
+    #[serde(deserialize_with = "lenient")]
     pub anchor: Anchor,
     pub custom_pos: Option<[f32; 2]>,
     pub margin: f32,
     pub opacity: f32,
     pub scale: f32,
     pub corner: f32,
+    #[serde(deserialize_with = "lenient")]
     pub units: Units,
+    #[serde(deserialize_with = "lenient")]
     pub iface: Iface,
     pub interval_ms: u64,
     pub history_secs: usize,
@@ -321,6 +359,7 @@ pub struct Settings {
     // updates
     pub check_updates: bool,
     // task manager shortcut
+    #[serde(deserialize_with = "lenient")]
     pub taskmgr_button: TaskMgrButton,
 }
 
@@ -330,6 +369,7 @@ impl Default for Settings {
             language: Lang::En,
             style: Style::Card,
             theme: Theme::Glass,
+            theme_auto: false,
             custom_colors: false,
             accent: [79, 195, 247],
             accent2: [255, 138, 101],
@@ -378,7 +418,8 @@ impl Default for Settings {
 impl Settings {
     /// Colours of the widget: the theme's, with the user's two colours on top when enabled.
     pub fn palette(&self) -> Palette {
-        let mut pal = self.theme.palette();
+        let theme = if self.theme_auto { Theme::auto(SYSTEM_LIGHT.load(Ordering::Relaxed)) } else { self.theme };
+        let mut pal = theme.palette();
         if self.custom_colors {
             let [r, g, b] = self.accent;
             pal.down = Color32::from_rgb(r, g, b);
@@ -421,9 +462,50 @@ mod tests {
     use super::*;
     #[test]
     fn auto_theme_follows_windows() {
-        assert_eq!(Theme::Auto.resolve(true), Theme::Light);
-        assert_eq!(Theme::Auto.resolve(false), Theme::Glass);
-        assert_eq!(Theme::Neon.resolve(true), Theme::Neon);
+        assert_eq!(Theme::auto(true), Theme::Light);
+        assert_eq!(Theme::auto(false), Theme::Glass);
+        let s = Settings { theme: Theme::Neon, theme_auto: true, ..Settings::default() };
+        assert_eq!(s.palette().bg, Theme::auto(SYSTEM_LIGHT.load(Ordering::Relaxed)).palette().bg);
+    }
+    /// A file from a newer VitalPane, in the real file format (RON).
+    #[test]
+    fn choices_from_a_newer_version_do_not_reset_the_rest() {
+        let s: Settings = ron::from_str(
+            r#"(language:Klingon,style:Hologram,theme:Neon,anchor:Floating(1,2),units:Bits,iface:Named("Ethernet"),order:[Ram,Fans,Net],order_card:"oops",
+                taskmgr_button:Sometimes,opacity:0.5,autostart:true,monitors:[(name:"a",target:"example.com")],some_new_field:[1,2])"#,
+        )
+        .unwrap();
+        // unknown choices fall back to the default of that one setting
+        assert_eq!((s.language, s.style, s.anchor, s.taskmgr_button), (Lang::En, Style::Card, Anchor::BottomRight, TaskMgrButton::Hover));
+        assert_eq!((s.order.as_slice(), s.order_card.len()), (&[Metric::Ram, Metric::Net][..], 0));
+        // everything this version does know is kept
+        assert_eq!((s.theme, s.units, s.iface, s.opacity, s.autostart), (Theme::Neon, Units::Bits, Iface::Named("Ethernet".into()), 0.5, true));
+        assert_eq!(s.monitors.len(), 1);
+    }
+    /// What VitalPane 1.1.0 wrote, shortened: it must load, with nothing reset.
+    #[test]
+    fn a_file_saved_by_1_1_0_loads() {
+        let s: Settings = ron::from_str(
+            r#"(language:El,style:Minimal,theme:Forge,anchor:Custom,custom_pos:Some((-521.0,997.0)),margin:14.0,opacity:0.6,units:Bits,iface:Auto,
+                show_ping:false,autostart:true,monitors:[(name:"a",target:"https://example.com"),(name:"b",target:"10.0.0.1:445")],taskmgr_button:Always)"#,
+        )
+        .unwrap();
+        assert_eq!((s.language, s.style, s.theme, s.anchor, s.custom_pos), (Lang::El, Style::Minimal, Theme::Forge, Anchor::Custom, Some([-521.0, 997.0])));
+        assert_eq!((s.opacity, s.units, s.show_ping, s.autostart, s.monitors.len(), s.taskmgr_button), (0.6, Units::Bits, false, true, 2, TaskMgrButton::Always));
+    }
+    #[test]
+    fn settings_survive_a_save_and_load() {
+        let s = Settings {
+            language: Lang::El,
+            theme_auto: true,
+            order: vec![Metric::Ram, Metric::Net],
+            iface: Iface::Named("Wi-Fi".into()),
+            custom_pos: Some([-521.0, 997.0]),
+            monitors: vec![crate::probe::MonitorCfg { name: "a".into(), target: "https://example.com".into() }],
+            ..Settings::default()
+        };
+        let text = ron::to_string(&s).unwrap();
+        assert_eq!(ron::from_str::<Settings>(&text).unwrap(), s);
     }
     #[test]
     fn own_colours_replace_the_graph_colours_only_when_enabled() {

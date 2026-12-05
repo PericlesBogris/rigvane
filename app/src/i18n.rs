@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Lang {
     #[default]
     En,
@@ -23,16 +23,6 @@ impl Lang {
     }
 }
 
-/// Unknown names (say, from a newer version) read as English instead of
-/// failing, which would reset every other setting.
-impl<'de> Deserialize<'de> for Lang {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(match String::deserialize(d)?.as_str() {
-            "El" => Lang::El,
-            _ => Lang::En,
-        })
-    }
-}
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
@@ -77,6 +67,13 @@ mod tests {
         assert_eq!(serde_json::to_string(&Lang::El).unwrap(), "\"El\"");
         assert_eq!(serde_json::from_str::<Lang>("\"En\"").unwrap(), Lang::En);
         assert_eq!(serde_json::from_str::<Lang>("\"El\"").unwrap(), Lang::El);
-        assert_eq!(serde_json::from_str::<Lang>("\"Fr\"").unwrap(), Lang::En);
+    }
+    /// The settings file is RON, where a language is written `El`, not `"El"`.
+    /// (Reading it as a string failed there and reset every setting at each start.)
+    #[test]
+    fn reads_what_the_settings_file_holds() {
+        assert_eq!(ron::to_string(&Lang::El).unwrap(), "El");
+        assert_eq!(ron::from_str::<Lang>("El").unwrap(), Lang::El);
+        assert_eq!(ron::from_str::<Lang>("En").unwrap(), Lang::En);
     }
 }

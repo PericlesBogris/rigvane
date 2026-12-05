@@ -2,6 +2,7 @@
 
 mod demo;
 mod gpu;
+mod guard;
 mod history;
 mod i18n;
 mod migrate;
@@ -828,6 +829,9 @@ fn main() -> eframe::Result {
     if demo.is_none() {
         platform::close_other_instances();
         migrate::run();
+        if let Some(dir) = eframe::storage_dir("VitalPane") {
+            guard::keep_unreadable(&dir);
+        }
     }
     let size = egui::vec2(280.0, 200.0);
     let options = eframe::NativeOptions {
