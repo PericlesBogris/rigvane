@@ -3,6 +3,7 @@
 //! current user, so the file is useless when copied to another account or PC.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Secret(pub String);
@@ -64,12 +65,31 @@ impl Serialize for Secret {
         if let Some(stored) = recall(&self.0) {
             return s.serialize_str(&stored);
         }
-        // If encryption is unavailable the value is left out rather than written in clear.
-        let stored = protect(self.0.as_bytes()).map(|b| format!("{PREFIX}{}", hex(&b))).unwrap_or_default();
-        if !stored.is_empty() {
-            remember(&self.0, &stored);
+        s.serialize_str(&seal_with(&self.0, protect, &SEAL_FAILED))
+    }
+}
+
+static SEAL_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the last secret could not be encrypted, so it was not saved.
+pub fn seal_failed() -> bool {
+    SEAL_FAILED.load(Ordering::Relaxed)
+}
+
+/// The stored text for `plain`. If encryption is unavailable the value is left
+/// out rather than written in clear, and `failed` says so.
+fn seal_with(plain: &str, protect: impl Fn(&[u8]) -> Option<Vec<u8>>, failed: &AtomicBool) -> String {
+    match protect(plain.as_bytes()) {
+        Some(b) => {
+            failed.store(false, Ordering::Relaxed);
+            let stored = format!("{PREFIX}{}", hex(&b));
+            remember(plain, &stored);
+            stored
         }
-        s.serialize_str(&stored)
+        None => {
+            failed.store(true, Ordering::Relaxed);
+            String::new()
+        }
     }
 }
 
@@ -136,6 +156,16 @@ mod tests {
         let text = ron::to_string(&s).unwrap();
         assert!(text.starts_with("\"dpapi:") && !text.contains("ABC-token"), "{text}");
         assert_eq!(ron::from_str::<Secret>(&text).unwrap(), s);
+    }
+    #[test]
+    fn a_secret_windows_cannot_encrypt_is_reported_not_written() {
+        let failed = AtomicBool::new(false);
+        // Never written in clear, and the failure is remembered for the settings page.
+        assert_eq!(seal_with("tok-1", |_| None, &failed), "");
+        assert!(failed.load(Ordering::Relaxed));
+        // A later success clears it.
+        assert!(seal_with("tok-2", |b| Some(b.to_vec()), &failed).starts_with(PREFIX));
+        assert!(!failed.load(Ordering::Relaxed));
     }
     #[test]
     fn an_unchanged_secret_is_saved_as_the_same_text() {

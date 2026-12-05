@@ -234,6 +234,7 @@ impl App {
             interval_s: s.monitor_interval_s,
             enabled: s.monitoring(),
             run_now: true,
+            ssl_warned: s.ssl_warned.clone(),
         }));
         let mons = probe::spawn_monitors(mon_cfg.clone());
         // The demo starts with an hour of sample history, for screenshots of the History page.
@@ -483,6 +484,9 @@ impl App {
             }
             c.interval_s = self.s.monitor_interval_s;
             c.enabled = self.s.monitoring();
+            if c.ssl_warned != self.s.ssl_warned {
+                c.ssl_warned = self.s.ssl_warned.clone();
+            }
         }
         let mut events = Vec::new();
         if let Ok(mut m) = self.mons.try_lock() {
@@ -490,6 +494,12 @@ impl App {
             events = std::mem::take(&mut m.events);
         }
         for ev in events {
+            if let probe::MonEvent::SslExpiring { target, at, .. } = &ev {
+                let s = &mut self.s;
+                s.ssl_warned.insert(target.clone(), *at);
+                let monitors = &s.monitors;
+                s.ssl_warned.retain(|k, _| monitors.iter().any(|m| m.target.trim() == k));
+            }
             let (event, title, body) = server_notice(ev);
             if self.s.notify_monitors {
                 notify::toast(&title, &body);
@@ -583,7 +593,7 @@ fn server_notice(ev: probe::MonEvent) -> (remote::Event, String, String) {
             t("🟢 {name} is back up", "🟢 {name} επανήλθε").replace("{name}", &name),
             ms.map(|m| t("Response {ms} ms", "Απόκριση {ms} ms").replace("{ms}", &format!("{m:.0}"))).unwrap_or_default(),
         ),
-        probe::MonEvent::SslExpiring { name, days } => (
+        probe::MonEvent::SslExpiring { name, days, .. } => (
             remote::Event::Ssl,
             t("🔒 {name}: certificate", "🔒 {name}: πιστοποιητικό").replace("{name}", &name),
             if days < 0 {

@@ -1247,6 +1247,17 @@ fn page_alerts(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) 
             "Λάβε τις ίδιες ειδοποιήσεις στο Telegram, στο Discord ή σε όποια υπηρεσία δέχεται webhook (ntfy, Slack, Home Assistant…). Συμπλήρωσε μόνο όσα χρησιμοποιείς. Τα tokens και οι διευθύνσεις αποθηκεύονται κρυπτογραφημένα για τον λογαριασμό σου στα Windows.",
         ),
     );
+    if crate::secret::seal_failed() {
+        note(
+            ui,
+            ic::WARNING,
+            BAD,
+            t(
+                "Windows could not encrypt a token or address, so it was not saved: it works until VitalPane closes. Try again after signing out and back in to Windows.",
+                "Τα Windows δεν μπόρεσαν να κρυπτογραφήσουν ένα token ή μια διεύθυνση, οπότε δεν αποθηκεύτηκε: δουλεύει μέχρι να κλείσει το VitalPane. Ξαναδοκίμασε αφού αποσυνδεθείς και ξανασυνδεθείς στα Windows.",
+            ),
+        );
+    }
     row(
         ui,
         t("Telegram bot token", "Token του Telegram bot"),

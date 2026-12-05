@@ -366,6 +366,9 @@ pub struct Settings {
     pub remote_ssl: bool,
     /// Send the temperature and ping alerts.
     pub remote_alerts: bool,
+    /// When each site was last warned about an expiring certificate (unix
+    /// seconds), so a restart does not repeat the day's warning.
+    pub ssl_warned: std::collections::HashMap<String, i64>,
     // updates
     pub check_updates: bool,
     // task manager shortcut
@@ -424,6 +427,7 @@ impl Default for Settings {
             remote_servers: true,
             remote_ssl: true,
             remote_alerts: false,
+            ssl_warned: Default::default(),
             check_updates: true,
             taskmgr_button: TaskMgrButton::Hover,
         }

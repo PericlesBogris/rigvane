@@ -199,7 +199,8 @@ pub struct MonState {
     /// Days until the TLS certificate expires (https targets), or why it could not be read.
     pub ssl: Option<Result<i64, String>>,
     ssl_checked: Option<Instant>,
-    ssl_warned: Option<Instant>,
+    /// When the last expiry notification went out (unix seconds).
+    ssl_warned: Option<i64>,
 }
 
 impl MonState {
@@ -233,8 +234,15 @@ fn ssl_due(checked: Option<Instant>, last: &Option<Result<i64, String>>, now: In
 }
 
 /// Whether to notify about an expiring certificate: at most once a day.
-fn ssl_warn_due(days: i64, warned: Option<Instant>, now: Instant) -> bool {
-    days < SSL_WARN_DAYS && warned.is_none_or(|w| now.saturating_duration_since(w) >= SSL_REMIND)
+fn ssl_warn_due(days: i64, warned: Option<i64>, now: i64) -> bool {
+    let remind = SSL_REMIND.as_secs() as i64;
+    // A last warning "in the future" means the clock was set back: do not wait on it.
+    days < SSL_WARN_DAYS && warned.is_none_or(|w| now - w >= remind || w > now)
+}
+
+/// When this server was last warned about, this run or (saved in the settings) an earlier one.
+fn last_warned(st: &MonState, saved: &HashMap<String, i64>, key: &str) -> Option<i64> {
+    st.ssl_warned.or_else(|| saved.get(key).copied())
 }
 
 #[derive(Clone, Debug)]
@@ -242,7 +250,8 @@ pub enum MonEvent {
     Down { name: String, detail: String },
     Up { name: String, ms: Option<f32> },
     /// The certificate expires in `days` days (negative: it has expired).
-    SslExpiring { name: String, days: i64 },
+    /// `target` and `at` (unix seconds) are kept in the settings, so a restart does not repeat it.
+    SslExpiring { name: String, target: String, days: i64, at: i64 },
 }
 
 #[derive(Default)]
@@ -257,6 +266,8 @@ pub struct MonConfig {
     pub interval_s: u64,
     pub enabled: bool,
     pub run_now: bool,
+    /// Last expiry notification per target (unix seconds), from the settings.
+    pub ssl_warned: HashMap<String, i64>,
 }
 
 fn check(target: &str, agent: &ureq::Agent) -> (bool, Option<f32>, Detail) {
@@ -345,9 +356,9 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
             let mut last: Option<Instant> = None;
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let (list, interval, enabled, run_now) = {
+                let (list, interval, enabled, run_now, ssl_warned) = {
                     let mut c = cfg.lock().unwrap();
-                    let r = (c.list.clone(), c.interval_s.max(15), c.enabled, c.run_now);
+                    let r = (c.list.clone(), c.interval_s.max(15), c.enabled, c.run_now, c.ssl_warned.clone());
                     c.run_now = false;
                     r
                 };
@@ -427,9 +438,10 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
                         st.ssl_checked = Some(now);
                     }
                     if let Some(Ok(days)) = st.ssl {
-                        if ssl_warn_due(days, st.ssl_warned, now) {
-                            st.ssl_warned = Some(now);
-                            events.push(MonEvent::SslExpiring { name: m.name.clone(), days });
+                        let unix = crate::ssl::now_unix();
+                        if ssl_warn_due(days, last_warned(&st, &ssl_warned, &key), unix) {
+                            st.ssl_warned = Some(unix);
+                            events.push(MonEvent::SslExpiring { name: m.name.clone(), target: key.clone(), days, at: unix });
                         }
                     }
                     st.name = m.name.clone();
@@ -504,12 +516,23 @@ mod ssl_timing_tests {
     }
     #[test]
     fn an_expiring_certificate_is_reported_once_a_day() {
-        let t0 = Instant::now();
+        // Unix seconds, so a warning given before a restart still counts after it.
+        let t0: i64 = 1_800_000_000;
         assert!(!ssl_warn_due(SSL_WARN_DAYS, None, t0));
         assert!(ssl_warn_due(SSL_WARN_DAYS - 1, None, t0));
         assert!(ssl_warn_due(-3, None, t0));
-        assert!(!ssl_warn_due(5, Some(t0), t0 + Duration::from_secs(23 * 3600)));
-        assert!(ssl_warn_due(5, Some(t0), t0 + Duration::from_secs(24 * 3600)));
+        assert!(!ssl_warn_due(5, Some(t0), t0 + 23 * 3600));
+        assert!(ssl_warn_due(5, Some(t0), t0 + 24 * 3600));
+        // A clock set back does not silence it for longer than a day.
+        assert!(ssl_warn_due(5, Some(t0 + 10 * 24 * 3600), t0));
+    }
+    #[test]
+    fn a_warning_saved_before_a_restart_is_remembered() {
+        let t0: i64 = 1_800_000_000;
+        let saved: HashMap<String, i64> = [("https://x.org".to_string(), t0)].into();
+        let st = MonState::new(&MonitorCfg { name: "x".into(), target: " https://x.org ".into() }, Detail::None);
+        assert_eq!(last_warned(&st, &saved, "https://x.org"), Some(t0));
+        assert_eq!(last_warned(&st, &HashMap::new(), "https://x.org"), None);
     }
 }
 

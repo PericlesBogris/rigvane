@@ -285,4 +285,5 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Offline", "Çevrimdışı"),
     ("timeout", "zaman aşımı"),
     ("Task Manager", "Görev Yöneticisi"),
+    ("Windows could not encrypt a token or address, so it was not saved: it works until VitalPane closes. Try again after signing out and back in to Windows.", "Windows bir belirteci veya adresi şifreleyemedi, bu yüzden kaydedilmedi: VitalPane kapanana kadar çalışır. Windows oturumunu kapatıp yeniden açtıktan sonra tekrar deneyin."),
 ];

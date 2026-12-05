@@ -105,8 +105,8 @@ jobs:
           ($m | ConvertTo-Json -Depth 10) + "`n" | Set-Content -NoNewline -Encoding utf8NoBOM bucket/vitalpane.json
           git diff --stat
           if (git status --porcelain bucket) {
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git config user.name 'PericlesBogris'
+            git config user.email '19520479+PericlesBogris@users.noreply.github.com'
             git commit -m "Scoop: VitalPane $v" -- bucket/vitalpane.json
             git pull --rebase origin main
             git push origin HEAD:main

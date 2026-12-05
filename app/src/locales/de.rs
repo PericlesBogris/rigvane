@@ -285,4 +285,5 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Offline", "Offline"),
     ("timeout", "Zeitüberschreitung"),
     ("Task Manager", "Task-Manager"),
+    ("Windows could not encrypt a token or address, so it was not saved: it works until VitalPane closes. Try again after signing out and back in to Windows.", "Windows konnte ein Token oder eine Adresse nicht verschlüsseln, daher wurde sie nicht gespeichert: Sie funktioniert, bis VitalPane geschlossen wird. Melden Sie sich bei Windows ab und wieder an und versuchen Sie es erneut."),
 ];
