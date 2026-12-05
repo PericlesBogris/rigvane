@@ -775,7 +775,7 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
 fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
     use crate::sensor_install::{SensorOp, SensorView};
     group(ui, t("Temperature sensor", "Αισθητήρας θερμοκρασίας"));
-    let working = matches!(live.sensor_op, SensorOp::Working);
+    let working = matches!(live.sensor_op, SensorOp::Working | SensorOp::Downloading);
     let (status, col) = match live.sensor {
         SensorView::NotBundled => (t("Not included in this build", "Δεν περιέχεται σε αυτό το build").to_string(), WARN),
         SensorView::Unsupported { .. } => (t("CPU not supported", "Μη υποστηριζόμενη CPU").to_string(), SUB),
@@ -802,7 +802,10 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
                 }
             }
             SensorView::NoPawnio { installed } => {
-                if icon_button(ui, ic::OPEN, t("Get PawnIO", "Λήψη PawnIO"), true).clicked() {
+                if icon_button(ui, ic::DOWNLOAD, t("Enable CPU temperature", "Ενεργοποίηση θερμοκρασίας CPU"), true).clicked() {
+                    *action = Action::InstallSensor;
+                }
+                if icon_button(ui, ic::OPEN, "pawnio.eu", false).clicked() {
                     *action = Action::OpenUrl("https://pawnio.eu".into());
                 }
                 if *installed && icon_button(ui, ic::DELETE, t("Uninstall", "Απεγκατάσταση"), false).clicked() {
@@ -833,6 +836,8 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
         });
     });
     match live.sensor_op {
+        SensorOp::Downloading => note(ui, ic::INFO, ACCENT, t("Downloading PawnIO…", "Λήψη του PawnIO…")),
+        SensorOp::Restart => note(ui, ic::INFO, WARN, t("Installed. Restart Windows to finish: the driver starts working after that.", "Εγκαταστάθηκε. Κάνε επανεκκίνηση των Windows για να ολοκληρωθεί: ο driver δουλεύει μετά από αυτήν.")),
         SensorOp::Working => note(ui, ic::INFO, ACCENT, t("Waiting for Windows approval (UAC)…", "Περιμένει την έγκριση των Windows (UAC)…")),
         SensorOp::Cancelled => note(ui, ic::INFO, SUB, t("Cancelled.", "Ακυρώθηκε.")),
         SensorOp::Failed(e) => note(ui, ic::WARNING, BAD, e),
@@ -843,7 +848,7 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
             ui,
             ic::INFO,
             ACCENT,
-            t("PawnIO is the signed driver that lets the temperature be read. Install it from pawnio.eu, then enable the sensor.", "Το PawnIO είναι ο υπογεγραμμένος driver που επιτρέπει την ανάγνωση της θερμοκρασίας. Εγκατέστησέ το από το pawnio.eu και μετά ενεργοποίησε τον αισθητήρα."),
+            t("Reading the temperature needs PawnIO, a signed open-source driver. Enabling downloads it (3.4 MB) from its author's GitHub, checks its digital signature and installs it, with one Windows approval.", "Η ανάγνωση της θερμοκρασίας χρειάζεται το PawnIO, έναν υπογεγραμμένο driver ανοιχτού κώδικα. Με την ενεργοποίηση κατεβαίνει (3,4 MB) από το GitHub του δημιουργού του, ελέγχεται η ψηφιακή υπογραφή του και εγκαθίσταται, με μία έγκριση των Windows."),
         ),
         SensorView::Unsupported { .. } => note(
             ui,

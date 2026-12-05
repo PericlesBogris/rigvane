@@ -89,6 +89,16 @@ mod known_folder;
 #[cfg(windows)]
 pub use known_folder::program_files_dir;
 
+/// The PawnIO driver installer VitalPane downloads when PawnIO is missing.
+/// One exact release: the elevated sensor refuses anything else.
+pub mod pawnio_setup {
+    pub const VERSION: &str = "2.2.0";
+    pub const URL: &str = "https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe";
+    pub const SHA256: &str = "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032";
+    pub const SIZE: u64 = 3_410_960;
+    pub const FILE: &str = "PawnIO_setup.exe";
+}
+
 /// Lowercase hex SHA-256.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};

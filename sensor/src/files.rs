@@ -16,7 +16,7 @@ pub const MODULE_BIN: &[u8] = include_bytes!("../../third_party/PawnIO/AMDFamily
 pub const BACKUP_FILE: &str = "VitalPaneSensor.old";
 
 /// Files of ours in the install folder, temporary copies included.
-const OURS: [&str; 5] = [SENSOR_FILE, MODULE_FILE, "VitalPaneSensor.new", "AMDFamily17.new", BACKUP_FILE];
+const OURS: [&str; 7] = [SENSOR_FILE, MODULE_FILE, "VitalPaneSensor.new", "AMDFamily17.new", BACKUP_FILE, "PawnIO_setup.exe", "PawnIO_setup.new"];
 
 /// True when `bytes` hash to `expected` (hex SHA-256, any case).
 pub fn sha256_matches(bytes: &[u8], expected: &str) -> bool {

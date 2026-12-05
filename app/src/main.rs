@@ -749,11 +749,13 @@ impl eframe::App for App {
                 }
                 ui::Action::InstallSensor => {
                     self.sensor_probe.invalidate();
-                    sensor_install::launch_elevated("--self-install", self.sensor_op.clone());
+                    self.sensor_probe.refresh_if_due();
+                    self.sensor_probe.invalidate();
+                    sensor_install::launch_elevated("--self-install", !self.sensor_probe.pawnio, self.sensor_op.clone());
                 }
                 ui::Action::UninstallSensor => {
                     self.sensor_probe.invalidate();
-                    sensor_install::launch_elevated("--self-uninstall", self.sensor_op.clone());
+                    sensor_install::launch_elevated("--self-uninstall", false, self.sensor_op.clone());
                 }
                 ui::Action::OpenUrl(u) => platform::open_url(&u),
                 ui::Action::None => {}

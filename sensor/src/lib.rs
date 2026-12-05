@@ -11,6 +11,7 @@ pub use vitalpane_proto::cpu::{decode_family_model, is_supported};
 pub mod engine;
 #[cfg(windows)]
 pub mod pawnio;
+pub mod pawnio_setup;
 #[cfg(windows)]
 pub mod pci_mutex;
 #[cfg(windows)]

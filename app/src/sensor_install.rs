@@ -22,8 +22,12 @@ const ERROR_CANCELLED: u32 = 1223;
 pub enum SensorOp {
     #[default]
     Idle,
+    /// Fetching the PawnIO installer, before the UAC prompt.
+    Downloading,
     Working,
     Done,
+    /// Installed; the PawnIO driver works after Windows restarts.
+    Restart,
     Cancelled,
     Failed(String),
 }
@@ -49,6 +53,9 @@ pub fn op_outcome(launch: Result<u32, u32>) -> SensorOp {
         Ok(5) => SensorOp::Failed(t("The sensor is not in its install folder.", "Ο αισθητήρας δεν βρίσκεται στον φάκελο εγκατάστασης.").into()),
         Ok(2) => SensorOp::Failed(t("Could not copy the files.", "Δεν ήταν δυνατή η αντιγραφή των αρχείων.").into()),
         Ok(6) => SensorOp::Failed(t("The sensor file was changed before it could be installed.", "Το αρχείο του αισθητήρα άλλαξε πριν εγκατασταθεί.").into()),
+        Ok(9) => SensorOp::Restart,
+        Ok(7) => SensorOp::Failed(t("The PawnIO installer did not pass the checks, so it was not run.", "Ο installer του PawnIO δεν πέρασε τους ελέγχους και δεν εκτελέστηκε.").into()),
+        Ok(8) => SensorOp::Failed(t("PawnIO could not be installed. You can install it yourself from pawnio.eu.", "Το PawnIO δεν εγκαταστάθηκε. Μπορείς να το εγκαταστήσεις μόνος σου από το pawnio.eu.").into()),
         Ok(3) => SensorOp::Failed(
             t(
                 "The service was removed, but its files in Program Files\\VitalPane were not deleted.",
@@ -132,25 +139,57 @@ fn stage_sensor() -> std::io::Result<(PathBuf, PathBuf)> {
 }
 
 /// Arguments for the elevated sensor. `--self-install` carries the hash of the
-/// embedded exe, which the sensor checks against its own bytes.
-fn elevated_args(arg: &str, exe: &[u8]) -> String {
+/// embedded exe, which the sensor checks against its own bytes, and
+/// `--pawnio-setup` when the PawnIO installer was staged next to it.
+fn elevated_args(arg: &str, exe: &[u8], with_pawnio: bool) -> String {
     if arg == "--self-install" {
-        format!("{arg} {}", vitalpane_proto::sha256_hex(exe))
+        format!("{arg} {}{}", vitalpane_proto::sha256_hex(exe), if with_pawnio { " --pawnio-setup" } else { "" })
     } else {
         arg.to_string()
     }
 }
 
-/// Start the embedded sensor elevated with `arg` (UAC) and report the outcome into `op`.
-pub fn launch_elevated(arg: &'static str, op: Arc<Mutex<SensorOp>>) {
-    *op.lock().unwrap() = SensorOp::Working;
+/// True for exactly the PawnIO installer release this build was made for.
+pub fn pawnio_bytes_ok(bytes: &[u8]) -> bool {
+    use vitalpane_proto::pawnio_setup as p;
+    bytes.len() as u64 == p::SIZE && vitalpane_proto::sha256_hex(bytes) == p::SHA256
+}
+
+/// Download the official PawnIO installer into the staging folder. The
+/// elevated sensor checks it again (hash and digital signature) before running it.
+fn download_pawnio(dir: &Path) -> Result<(), SensorOp> {
+    use vitalpane_proto::pawnio_setup as p;
+    let offline = || SensorOp::Failed(t("Could not download PawnIO. Check your connection, or install it from pawnio.eu.", "Δεν ήταν δυνατή η λήψη του PawnIO. Έλεγξε τη σύνδεσή σου ή εγκατάστησέ το από το pawnio.eu.").into());
+    let mut resp = crate::update::agent().get(p::URL).call().map_err(|_| offline())?;
+    if resp.status() != 200 {
+        return Err(offline());
+    }
+    let bytes = resp.body_mut().with_config().limit(p::SIZE + 1).read_to_vec().map_err(|_| offline())?;
+    if !pawnio_bytes_ok(&bytes) {
+        return Err(SensorOp::Failed(t("The downloaded PawnIO installer is not the expected file, so it was not run.", "Ο installer του PawnIO που κατέβηκε δεν είναι το αναμενόμενο αρχείο και δεν εκτελέστηκε.").into()));
+    }
+    std::fs::write(dir.join(p::FILE), bytes).map_err(|_| op_outcome(Ok(2)))
+}
+
+/// Start the embedded sensor elevated with `arg` (UAC) and report the outcome
+/// into `op`. `with_pawnio`: first download the PawnIO installer for it to install.
+pub fn launch_elevated(arg: &'static str, with_pawnio: bool, op: Arc<Mutex<SensorOp>>) {
+    *op.lock().unwrap() = if with_pawnio { SensorOp::Downloading } else { SensorOp::Working };
     std::thread::spawn(move || {
         let result = if SENSOR_EXE.is_empty() {
             Ok(4)
         } else {
             match stage_sensor() {
                 Ok((dir, exe)) => {
-                    let r = run_as_admin(&exe, &elevated_args(arg, SENSOR_EXE));
+                    if with_pawnio {
+                        if let Err(failed) = download_pawnio(&dir) {
+                            let _ = std::fs::remove_dir_all(&dir);
+                            *op.lock().unwrap() = failed;
+                            return;
+                        }
+                        *op.lock().unwrap() = SensorOp::Working;
+                    }
+                    let r = run_as_admin(&exe, &elevated_args(arg, SENSOR_EXE, with_pawnio));
                     let _ = std::fs::remove_dir_all(&dir);
                     r
                 }
@@ -210,9 +249,21 @@ mod tests {
     }
     #[test]
     fn install_args_carry_the_hash() {
-        let a = elevated_args("--self-install", b"exe");
-        assert_eq!(a, format!("--self-install {}", vitalpane_proto::sha256_hex(b"exe")));
-        assert_eq!(elevated_args("--self-uninstall", b"exe"), "--self-uninstall");
+        let h = vitalpane_proto::sha256_hex(b"exe");
+        assert_eq!(elevated_args("--self-install", b"exe", false), format!("--self-install {h}"));
+        assert_eq!(elevated_args("--self-install", b"exe", true), format!("--self-install {h} --pawnio-setup"));
+        assert_eq!(elevated_args("--self-uninstall", b"exe", true), "--self-uninstall");
+    }
+    #[test]
+    fn op_outcome_pawnio() {
+        assert!(matches!(op_outcome(Ok(9)), SensorOp::Restart));
+        assert!(matches!(op_outcome(Ok(7)), SensorOp::Failed(_)));
+        assert!(matches!(op_outcome(Ok(8)), SensorOp::Failed(_)));
+    }
+    #[test]
+    fn only_the_pinned_installer_is_kept() {
+        assert!(!pawnio_bytes_ok(b"MZ something else"));
+        assert!(!pawnio_bytes_ok(b""));
     }
     #[test]
     fn stage_sensor_uses_fresh_folder() {

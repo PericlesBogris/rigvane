@@ -82,19 +82,27 @@ Windows does not give normal programs the CPU temperature of Ryzen processors.
 Reading it takes a kernel driver and administrator rights. VitalPane keeps the
 widget itself unprivileged and moves that one job into a tiny Windows service:
 
-1. Install **PawnIO**, a signed open-source driver, from [pawnio.eu](https://pawnio.eu).
-2. In VitalPane: **Settings → What it shows → Enable CPU temperature**, then approve the UAC prompt.
+In VitalPane: **Settings → What it shows → Enable CPU temperature**, then approve the one UAC prompt.
 
-This copies `VitalPaneSensor.exe` and the PawnIO module `AMDFamily17.bin` to
+The driver it uses is [PawnIO](https://pawnio.eu), signed and open source. If PawnIO
+is not on your PC yet, VitalPane downloads its official installer (3.4 MB) from the
+[author's GitHub releases](https://github.com/namazso/PawnIO.Setup/releases), and the
+elevated step runs it only if it is exactly the release VitalPane was built for
+(SHA-256) and carries the author's valid digital signature. Nothing else is downloaded,
+and you can also install PawnIO yourself first.
+
+Enabling then copies `VitalPaneSensor.exe` and the PawnIO module `AMDFamily17.bin` to
 `C:\Program Files\VitalPane\` and registers the `VitalPaneSensor` service
 (LocalSystem, starts with Windows, restarts itself if it fails). The service
 only reads the CPU temperature register (AMD family 17h to 1Ah: Ryzen,
 Threadripper) and writes the value to a local, read-only named pipe. It makes no
 network connections and accepts no input. It loads only Windows' own DLLs and PawnIO.
+(The PawnIO download above is done by the widget, not by the service.)
 
 **Uninstall** on the same page removes the service and the files VitalPane
 copied (the folder too, if nothing else is left in it). Uninstall the sensor
-before you delete `VitalPane.exe`. To remove it by hand, run as administrator:
+before you delete `VitalPane.exe`. PawnIO stays, because other
+programs may use it; remove it from Windows' **Installed apps** if you want. To remove it by hand, run as administrator:
 
 ```powershell
 sc.exe stop VitalPaneSensor
@@ -136,7 +144,8 @@ MIT, see [LICENSE](LICENSE).
 Third-party components:
 
 - `third_party/PawnIO/AMDFamily17.bin`: PawnIO module, LGPL-2.1-or-later, see
-  [third_party/PawnIO](third_party/PawnIO). The PawnIO driver itself is not included.
+  [third_party/PawnIO](third_party/PawnIO). The PawnIO driver itself is not included: it is
+  downloaded from its author when you enable the sensor.
 - Rust crates (egui, eframe, sysinfo, windows-rs and others) under their own licenses,
   listed in `Cargo.lock`.
 
@@ -151,5 +160,6 @@ Third-party components:
 
 Η γλώσσα αλλάζει από Settings → Appearance → Language → Ελληνικά.
 
-Για θερμοκρασία Ryzen: εγκατέστησε το PawnIO από το [pawnio.eu](https://pawnio.eu)
-και μετά Ρυθμίσεις → «Τι δείχνει» → «Ενεργοποίηση θερμοκρασίας CPU».
+Για θερμοκρασία Ryzen: Ρυθμίσεις → «Τι δείχνει» → «Ενεργοποίηση θερμοκρασίας CPU».
+Αν λείπει ο driver [PawnIO](https://pawnio.eu), το VitalPane τον κατεβάζει από το GitHub
+του δημιουργού του, ελέγχει την ψηφιακή υπογραφή του και τον εγκαθιστά, με μία έγκριση των Windows.
