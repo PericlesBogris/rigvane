@@ -280,4 +280,9 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("🔒 {name}: certificate", "🔒 {name}: сертифікат"),
     ("🔴 {name} is DOWN", "🔴 {name} — DOWN"),
     ("🟢 {name} is back up", "🟢 {name} знову працює"),
+    ("Hardware", "Обладнання"),
+    ("Online", "У мережі"),
+    ("Offline", "Не в мережі"),
+    ("timeout", "тайм-аут"),
+    ("Task Manager", "Диспетчер завдань"),
 ];

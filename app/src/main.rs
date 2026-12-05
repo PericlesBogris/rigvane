@@ -38,7 +38,8 @@ use settings::{Anchor, Settings};
 
 struct Tray {
     icon: TrayIcon,
-    items: [MenuItem; 5],
+    /// In menu order, relabelled when the language changes.
+    items: [MenuItem; 6],
     lang: i18n::Lang,
     settings_id: MenuId,
     history_id: MenuId,
@@ -134,12 +135,13 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Tray menu texts: settings, history, show/hide, check for update, quit.
-fn tray_texts() -> [&'static str; 5] {
+/// Tray menu texts: settings, history, show/hide, Task Manager, check for update, quit.
+fn tray_texts() -> [&'static str; 6] {
     [
         t("Settings…", "Ρυθμίσεις…"),
         t("History…", "Ιστορικό…"),
         t("Show / Hide", "Εμφάνιση / Απόκρυψη"),
+        t("Task Manager", "Διαχείριση εργασιών"),
         t("Check for updates", "Έλεγχος για ενημέρωση"),
         t("Quit", "Έξοδος"),
     ]
@@ -147,11 +149,11 @@ fn tray_texts() -> [&'static str; 5] {
 
 fn build_tray() -> Option<Tray> {
     let menu = Menu::new();
-    let [a, h, b, c, d] = tray_texts();
+    let [a, h, b, tm, c, d] = tray_texts();
     let settings_item = MenuItem::new(a, true, None);
     let history_item = MenuItem::new(h, true, None);
     let toggle_item = MenuItem::new(b, true, None);
-    let taskmgr_item = MenuItem::new("Task Manager", true, None);
+    let taskmgr_item = MenuItem::new(tm, true, None);
     let update_item = MenuItem::new(c, true, None);
     let quit_item = MenuItem::new(d, true, None);
     menu.append_items(&[
@@ -181,7 +183,7 @@ fn build_tray() -> Option<Tray> {
         taskmgr_id: taskmgr_item.id().clone(),
         update_id: update_item.id().clone(),
         quit_id: quit_item.id().clone(),
-        items: [settings_item, history_item, toggle_item, update_item, quit_item],
+        items: [settings_item, history_item, toggle_item, taskmgr_item, update_item, quit_item],
         lang: i18n::lang(),
     })
 }

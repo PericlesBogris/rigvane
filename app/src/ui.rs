@@ -757,7 +757,7 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
         toggle(ui, &mut s.show_monitors);
     });
 
-    group(ui, "Hardware");
+    group(ui, t("Hardware", "Υλικό"));
     row(ui, "CPU", Some(t("Processor usage.", "Χρήση επεξεργαστή.")), |ui| {
         toggle(ui, &mut s.show_cpu);
     });
@@ -1028,7 +1028,7 @@ fn page_network(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
             };
             let now = match (p.last, p.resolved) {
                 (Some(m), _) => format!("{m:.0} ms"),
-                (None, true) => "timeout".into(),
+                (None, true) => t("timeout", "λήξη χρόνου").into(),
                 _ => "—".into(),
             };
             stat(ui, t("Now", "Τώρα"), now, now_col);
@@ -1109,8 +1109,8 @@ fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
     for (i, m) in s.monitors.iter_mut().enumerate() {
         let st = live.mons.iter().find(|x| x.target.trim() == m.target.trim());
         let (dot, status) = match st.and_then(|x| x.up) {
-            Some(true) => (GOOD, st.and_then(|x| x.ms).map(|v| format!("Online · {v:.0} ms")).unwrap_or_else(|| "Online".into())),
-            Some(false) => (BAD, "Offline".to_string()),
+            Some(true) => (GOOD, st.and_then(|x| x.ms).map(|v| format!("{} · {v:.0} ms", t("Online", "Ενεργός"))).unwrap_or_else(|| t("Online", "Ενεργός").into())),
+            Some(false) => (BAD, t("Offline", "Εκτός").to_string()),
             None => (SUB, t("Waiting…", "Αναμονή…").to_string()),
         };
         ui.push_id(i, |ui| {
@@ -1465,7 +1465,7 @@ fn page_shortcuts(ui: &mut Ui, s: &mut Settings, live: &Live) {
         line(ui, &[t("Widget right click", "Δεξί κλικ στο widget")], t("Settings", "Ρυθμίσεις"));
     });
 
-    group(ui, "Task Manager");
+    group(ui, t("Task Manager", "Διαχείριση εργασιών"));
     row(ui, t("Button on the widget", "Κουμπί στο widget"), Some(t("Clicking the icon opens Task Manager.", "Κλικ στο εικονίδιο ανοίγει τον Task Manager.")), |ui| {
         segmented(
             ui,

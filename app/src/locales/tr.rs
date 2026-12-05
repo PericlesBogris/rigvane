@@ -280,4 +280,9 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("🔒 {name}: certificate", "🔒 {name}: sertifika"),
     ("🔴 {name} is DOWN", "🔴 {name}: kapalı"),
     ("🟢 {name} is back up", "🟢 {name}: yeniden çalışıyor"),
+    ("Hardware", "Donanım"),
+    ("Online", "Çevrimiçi"),
+    ("Offline", "Çevrimdışı"),
+    ("timeout", "zaman aşımı"),
+    ("Task Manager", "Görev Yöneticisi"),
 ];
