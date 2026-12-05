@@ -1,6 +1,5 @@
 //! Ping (ICMP) and server / site monitoring, each on its own background thread.
 
-use crate::i18n::t as tr;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
@@ -146,6 +145,44 @@ pub fn kind_of(target: &str) -> Kind {
     }
 }
 
+/// What the last check of a server found. Kept as a fact, not as text, so the
+/// status line follows the interface language as soon as it changes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Detail {
+    None,
+    Waiting,
+    Http(u16),
+    /// 401/403/429…: the server answered but blocks bots, so it counts as up.
+    Blocked(u16),
+    TcpOk,
+    PingOk,
+    PingTimeout,
+    DnsNotFound,
+    /// An error from the network library, which comes in English only.
+    Error(String),
+}
+
+impl Detail {
+    pub fn text(&self) -> String {
+        self.text_in(crate::i18n::lang())
+    }
+
+    pub fn text_in(&self, lang: crate::i18n::Lang) -> String {
+        let tr = |en, el| crate::i18n::pick(lang, en, el);
+        match self {
+            Detail::None => String::new(),
+            Detail::Waiting => tr("waiting…", "αναμονή…").into(),
+            Detail::Http(code) => format!("HTTP {code}"),
+            Detail::Blocked(code) => format!("HTTP {code} · {}", tr("bot protection; the server is responding", "προστασία bot, ο server απαντά")),
+            Detail::TcpOk => "TCP ok".into(),
+            Detail::PingOk => "ping ok".into(),
+            Detail::PingTimeout => "ping timeout".into(),
+            Detail::DnsNotFound => tr("DNS: not found", "DNS: δεν βρέθηκε").into(),
+            Detail::Error(e) => e.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MonState {
     pub name: String,
@@ -154,7 +191,7 @@ pub struct MonState {
     /// Confirmed state (a "down" needs 2 failed checks in a row)
     pub up: Option<bool>,
     pub ms: Option<f32>,
-    pub detail: String,
+    pub detail: Detail,
     pub fails: u32,
     /// Every check of the last day. Shared, so the copies the UI takes several
     /// times a second cost a pointer, not the whole day.
@@ -166,14 +203,14 @@ pub struct MonState {
 }
 
 impl MonState {
-    fn new(m: &MonitorCfg, detail: &str) -> Self {
+    fn new(m: &MonitorCfg, detail: Detail) -> Self {
         Self {
             name: m.name.clone(),
             target: m.target.clone(),
             kind: kind_of(&m.target),
             up: None,
             ms: None,
-            detail: detail.into(),
+            detail,
             fails: 0,
             log: Default::default(),
             ssl: None,
@@ -222,7 +259,7 @@ pub struct MonConfig {
     pub run_now: bool,
 }
 
-fn check(target: &str, agent: &ureq::Agent) -> (bool, Option<f32>, String) {
+fn check(target: &str, agent: &ureq::Agent) -> (bool, Option<f32>, Detail) {
     let t = target.trim();
     let start = Instant::now();
     match kind_of(t) {
@@ -239,22 +276,22 @@ fn check(target: &str, agent: &ureq::Agent) -> (bool, Option<f32>, String) {
                 let code = resp.status().as_u16();
                 let ms = start.elapsed().as_secs_f32() * 1000.0;
                 match code {
-                    200..=399 => (true, Some(ms), format!("HTTP {code}")),
+                    200..=399 => (true, Some(ms), Detail::Http(code)),
                     // The server answered, it just won't serve a bot: the site is up.
-                    401 | 403 | 405 | 406 | 429 => (true, Some(ms), format!("HTTP {code} · {}", tr("bot protection; the server is responding", "προστασία bot, ο server απαντά"))),
-                    _ => (false, Some(ms), format!("HTTP {code}")),
+                    401 | 403 | 405 | 406 | 429 => (true, Some(ms), Detail::Blocked(code)),
+                    _ => (false, Some(ms), Detail::Http(code)),
                 }
             }
-            Err(e) => (false, None, short_err(&e.to_string())),
+            Err(e) => (false, None, Detail::Error(short_err(&e.to_string()))),
         },
         Kind::Tcp => {
             let addrs = t.to_socket_addrs();
             match addrs.ok().and_then(|mut a| a.next()) {
                 Some(addr) => match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
-                    Ok(_) => (true, Some(start.elapsed().as_secs_f32() * 1000.0), "TCP ok".into()),
-                    Err(e) => (false, None, short_err(&e.to_string())),
+                    Ok(_) => (true, Some(start.elapsed().as_secs_f32() * 1000.0), Detail::TcpOk),
+                    Err(e) => (false, None, Detail::Error(short_err(&e.to_string()))),
                 },
-                None => (false, None, tr("DNS: not found", "DNS: δεν βρέθηκε").into()),
+                None => (false, None, Detail::DnsNotFound),
             }
         }
         Kind::Ping => match resolve_v4(t) {
@@ -268,11 +305,11 @@ fn check(target: &str, agent: &ureq::Agent) -> (bool, Option<f32>, String) {
                     }
                 }
                 match best {
-                    Some(r) => (true, Some(r), "ping ok".into()),
-                    None => (false, None, "ping timeout".into()),
+                    Some(r) => (true, Some(r), Detail::PingOk),
+                    None => (false, None, Detail::PingTimeout),
                 }
             }
-            None => (false, None, tr("DNS: not found", "DNS: δεν βρέθηκε").into()),
+            None => (false, None, Detail::DnsNotFound),
         },
     }
 }
@@ -328,7 +365,7 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
                             memory.get(m.target.trim()).cloned().map(|mut s| {
                                 s.name = m.name.clone();
                                 s
-                            }).unwrap_or_else(|| MonState::new(m, tr("waiting…", "αναμονή…")))
+                            }).unwrap_or_else(|| MonState::new(m, Detail::Waiting))
                         })
                         .collect();
                     continue;
@@ -368,7 +405,7 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
                 }
 
                 // run checks in parallel
-                let results: Vec<(MonitorCfg, (bool, Option<f32>, String))> = std::thread::scope(|sc| {
+                let results: Vec<(MonitorCfg, (bool, Option<f32>, Detail))> = std::thread::scope(|sc| {
                     let handles: Vec<_> = list
                         .iter()
                         .map(|m| {
@@ -384,7 +421,7 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
                 for (m, (ok, ms, detail)) in results {
                     let key = m.target.trim().to_string();
                     let prev = memory.get(&key).cloned();
-                    let mut st = prev.clone().unwrap_or_else(|| MonState::new(&m, ""));
+                    let mut st = prev.clone().unwrap_or_else(|| MonState::new(&m, Detail::None));
                     Arc::make_mut(&mut st.log).push(now, ok, ms);
                     if ssl_started.contains(&key) {
                         st.ssl_checked = Some(now);
@@ -409,7 +446,7 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
                         st.fails += 1;
                         if st.fails >= 2 && st.up != Some(false) {
                             if st.up == Some(true) || st.up.is_none() {
-                                events.push(MonEvent::Down { name: st.name.clone(), detail });
+                                events.push(MonEvent::Down { name: st.name.clone(), detail: detail.text() });
                             }
                             st.up = Some(false);
                         } else if st.up.is_none() && st.fails < 2 {
@@ -427,6 +464,29 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
         })
         .ok();
     out
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+    use crate::i18n::Lang;
+
+    #[test]
+    fn status_texts_are_made_in_the_language_asked_for() {
+        // The check stores what happened; the words come when it is drawn (issue #1).
+        assert_eq!(Detail::DnsNotFound.text_in(Lang::En), "DNS: not found");
+        assert_eq!(Detail::DnsNotFound.text_in(Lang::El), "DNS: δεν βρέθηκε");
+        assert_eq!(Detail::Waiting.text_in(Lang::En), "waiting…");
+        assert_eq!(Detail::Waiting.text_in(Lang::El), "αναμονή…");
+        assert_eq!(Detail::Blocked(403).text_in(Lang::En), "HTTP 403 · bot protection; the server is responding");
+        assert_eq!(Detail::Blocked(403).text_in(Lang::El), "HTTP 403 · προστασία bot, ο server απαντά");
+        assert_eq!(Detail::Http(200).text_in(Lang::El), "HTTP 200");
+        assert_eq!(Detail::TcpOk.text_in(Lang::En), "TCP ok");
+        assert_eq!(Detail::PingOk.text_in(Lang::En), "ping ok");
+        assert_eq!(Detail::PingTimeout.text_in(Lang::En), "ping timeout");
+        assert_eq!(Detail::Error("connection refused".into()).text_in(Lang::El), "connection refused");
+        assert_eq!(Detail::None.text_in(Lang::En), "");
+    }
 }
 
 #[cfg(test)]

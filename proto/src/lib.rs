@@ -26,8 +26,39 @@ pub struct Reading {
     pub version: String,
     pub status: Status,
     pub cpu_c: Option<f32>,
+    /// English text for logs and older apps.
     #[serde(default)]
     pub detail: String,
+    /// What went wrong, so the app can say it in its own language.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_code")]
+    pub code: Option<ErrorCode>,
+}
+
+/// Why the sensor has no temperature.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    PawnioMissing,
+    /// The PawnIO module file could not be read; `detail` has the path and error.
+    ModuleUnreadable,
+    /// PawnIO is installed but could not be opened; `detail` has the error.
+    PawnioUnusable,
+    CpuUnsupported,
+    /// The PCI bus lock that monitoring tools share could not be created.
+    PciLock,
+    /// Another program held the PCI bus for too long.
+    BusBusy,
+    /// Reading the CPU register failed; `detail` has the error.
+    ReadFailed,
+    NoValidTemperature,
+    /// `detail` has the value.
+    OutOfRange,
+}
+
+/// A code this version does not know reads as no code, so the reading still arrives.
+fn known_code<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ErrorCode>, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()))
 }
 
 /// One JSON line, ending in '\n'.
@@ -110,6 +141,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn error_codes_travel_with_the_reading() {
+        let r = Reading { version: "1.3.1".into(), status: Status::Error, cpu_c: None, detail: "PawnIO is not installed.".into(), code: Some(ErrorCode::PawnioMissing) };
+        let line = encode(&r);
+        assert!(line.contains("\"code\":\"pawnio_missing\""), "{line}");
+        assert_eq!(decode(&line), Some(r));
+    }
+    #[test]
+    fn readings_without_or_with_unknown_codes_still_decode() {
+        // An older sensor sends no code; a newer one may send a code this app does not know.
+        let old = decode(r#"{"version":"1.2.0","status":"error","cpu_c":null,"detail":"x"}"#).unwrap();
+        assert_eq!((old.code, old.detail.as_str()), (None, "x"));
+        let newer = decode(r#"{"version":"9.0.0","status":"error","cpu_c":null,"detail":"y","code":"from_the_future"}"#).unwrap();
+        assert_eq!((newer.code, newer.detail.as_str()), (None, "y"));
+        // No code, no field: what older apps read stays the same.
+        let ok = Reading { version: "1.3.1".into(), status: Status::Ok, cpu_c: Some(50.0), detail: String::new(), code: None };
+        assert!(!encode(&ok).contains("code"));
+    }
+
+    #[test]
     fn sha256_known_vector() {
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
@@ -148,7 +198,7 @@ mod tests {
     }
     #[test]
     fn roundtrip() {
-        let r = Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(48.5), detail: String::new() };
+        let r = Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(48.5), detail: String::new(), code: None };
         let line = encode(&r);
         assert!(line.ends_with('\n') && !line.trim_end().contains('\n'));
         assert_eq!(decode(line.trim_end()), Some(r));

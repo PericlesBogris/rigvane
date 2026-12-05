@@ -96,7 +96,33 @@ pub fn sensor_view(
         Status::Ok => SensorView::Running { version: r.version.clone(), needs_update: r.version != app_version },
         Status::Unsupported => SensorView::Unsupported { installed: true },
         Status::NoPawnio => SensorView::NoPawnio { installed: true },
-        Status::Error => SensorView::Error(if r.detail.is_empty() { t("Read error.", "Σφάλμα ανάγνωσης.").into() } else { r.detail.clone() }),
+        Status::Error => SensorView::Error(error_text(r.code, &r.detail, crate::i18n::lang())),
+    }
+}
+
+/// A sensor error in the app's language. The sensor sends a code for the
+/// words and an English `detail`; the detail is kept where it holds facts
+/// (an OS error, a value). An older sensor sends only the English text.
+fn error_text(code: Option<vitalpane_proto::ErrorCode>, detail: &str, lang: crate::i18n::Lang) -> String {
+    use vitalpane_proto::ErrorCode as E;
+    let tr = |en, el| crate::i18n::pick(lang, en, el);
+    let (text, with_detail) = match code {
+        Some(E::PawnioMissing) => (tr("PawnIO is not installed.", "Το PawnIO δεν είναι εγκατεστημένο."), false),
+        Some(E::ModuleUnreadable) => (tr("The PawnIO module could not be read", "Το module του PawnIO δεν διαβάστηκε"), true),
+        Some(E::PawnioUnusable) => (tr("PawnIO could not be opened", "Το PawnIO δεν άνοιξε"), true),
+        Some(E::CpuUnsupported) => (tr("This CPU is not supported.", "Αυτή η CPU δεν υποστηρίζεται."), false),
+        Some(E::PciLock) => (tr("The shared PCI bus lock could not be opened.", "Το κοινό κλείδωμα του διαύλου PCI δεν άνοιξε."), false),
+        Some(E::BusBusy) => (tr("The PCI bus is held by another program.", "Άλλο πρόγραμμα κρατά το δίαυλο PCI."), false),
+        Some(E::ReadFailed) => (tr("Reading the sensor failed", "Η ανάγνωση του αισθητήρα απέτυχε"), true),
+        Some(E::NoValidTemperature) => (tr("The CPU reports no valid temperature.", "Η CPU δεν δίνει έγκυρη θερμοκρασία."), false),
+        Some(E::OutOfRange) => (tr("The CPU gave an impossible value", "Η CPU έδωσε αδύνατη τιμή"), true),
+        None if detail.is_empty() => (tr("Read error.", "Σφάλμα ανάγνωσης."), false),
+        None => return detail.to_string(),
+    };
+    if with_detail && !detail.is_empty() {
+        format!("{text} ({detail})")
+    } else {
+        text.to_string()
     }
 }
 
@@ -247,6 +273,22 @@ mod tests {
     use vitalpane_proto::Status;
 
     #[test]
+    fn sensor_errors_are_shown_in_the_app_language() {
+        use crate::i18n::Lang;
+        use vitalpane_proto::ErrorCode;
+        // Issue #2: the code decides the words, the English detail only adds facts.
+        assert_eq!(error_text(Some(ErrorCode::PawnioMissing), "PawnIO is not installed.", Lang::El), "Το PawnIO δεν είναι εγκατεστημένο.");
+        assert_eq!(error_text(Some(ErrorCode::PawnioMissing), "PawnIO is not installed.", Lang::En), "PawnIO is not installed.");
+        assert_eq!(error_text(Some(ErrorCode::BusBusy), "The PCI bus is held by another program.", Lang::El), "Άλλο πρόγραμμα κρατά το δίαυλο PCI.");
+        // Codes whose detail has the facts (an OS error, a value) keep them.
+        assert_eq!(error_text(Some(ErrorCode::ReadFailed), "msr 0x19C failed", Lang::El), "Η ανάγνωση του αισθητήρα απέτυχε (msr 0x19C failed)");
+        assert_eq!(error_text(Some(ErrorCode::OutOfRange), "value out of range: 250.0", Lang::En), "The CPU gave an impossible value (value out of range: 250.0)");
+        // An older sensor sends no code: its English text, or a general message.
+        assert_eq!(error_text(None, "something", Lang::El), "something");
+        assert_eq!(error_text(None, "", Lang::El), "Σφάλμα ανάγνωσης.");
+    }
+
+    #[test]
     fn op_outcome_ok() {
         assert!(matches!(op_outcome(Ok(0)), SensorOp::Done));
     }
@@ -297,7 +339,7 @@ mod tests {
     }
     #[test]
     fn view_order() {
-        let ok = Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(50.0), detail: String::new() };
+        let ok = Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(50.0), detail: String::new(), code: None };
         let old = Reading { version: "0.9.0".into(), ..ok.clone() };
         let d = Duration::from_secs(1);
         let v = |b, s, p, i, l| sensor_view(b, s, p, i, l, "1.0.0");

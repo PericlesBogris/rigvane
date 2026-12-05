@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use vitalpane_proto::{tdie_offset, Reading, Status};
+use vitalpane_proto::{tdie_offset, ErrorCode, Reading, Status};
 
 use vitalpane_proto::cpu::{cpu_identity, cpu_kind, CpuKind};
 use crate::pawnio::{pawnio_dll_path, PawnIo};
@@ -20,6 +20,7 @@ pub struct Engine {
     io: Option<PawnIo>,
     no_backend: Status,
     detail: String,
+    code: Option<ErrorCode>,
     last_try: Option<Instant>,
     /// Last published sample and when it was taken (not repeated holds).
     last: Option<(Reading, Instant)>,
@@ -38,6 +39,7 @@ impl Engine {
             io: None,
             no_backend: Status::NoPawnio,
             detail: String::new(),
+            code: None,
             last_try: None,
             last: None,
         }
@@ -51,6 +53,7 @@ impl Engine {
         let Some(dll) = pawnio_dll_path() else {
             self.no_backend = Status::NoPawnio;
             self.detail = "PawnIO is not installed.".into();
+            self.code = Some(ErrorCode::PawnioMissing);
             return;
         };
         let module = match std::fs::read(&self.module) {
@@ -58,6 +61,7 @@ impl Engine {
             Err(e) => {
                 self.no_backend = Status::Error;
                 self.detail = format!("{}: {e}", self.module.display());
+                self.code = Some(ErrorCode::ModuleUnreadable);
                 return;
             }
         };
@@ -66,11 +70,13 @@ impl Engine {
                 self.io = Some(io);
                 self.no_backend = Status::NoPawnio;
                 self.detail.clear();
+                self.code = None;
             }
             Err(e) => {
                 // PawnIO is installed but could not be used (e.g. not elevated).
                 self.no_backend = Status::Error;
                 self.detail = e;
+                self.code = Some(ErrorCode::PawnioUnusable);
             }
         }
     }
@@ -79,7 +85,7 @@ impl Engine {
     pub fn tick(&mut self) -> Reading {
         let version = env!("CARGO_PKG_VERSION").to_string();
         let Some(kind) = self.kind else {
-            return Reading { version, status: Status::Unsupported, cpu_c: None, detail: "This CPU is not supported.".into() };
+            return Reading { version, status: Status::Unsupported, cpu_c: None, detail: "This CPU is not supported.".into(), code: Some(ErrorCode::CpuUnsupported) };
         };
         if kind == CpuKind::Intel {
             // MSRs are read on the CPU itself: no PCI bus lock is involved.
@@ -87,6 +93,7 @@ impl Engine {
             let mut r = sample_intel(self.io.as_mut().map(|io| io as &mut dyn MsrReader), self.no_backend.clone());
             if self.io.is_none() {
                 r.detail = self.detail.clone();
+                r.code = self.code;
             }
             return self.publish(r);
         }
@@ -95,7 +102,7 @@ impl Engine {
             self.lock = PciMutex::new();
         }
         if self.lock.is_none() {
-            return Reading { version, status: Status::Error, cpu_c: None, detail: "Global\\Access_PCI".into() };
+            return Reading { version, status: Status::Error, cpu_c: None, detail: "Global\\Access_PCI".into(), code: Some(ErrorCode::PciLock) };
         }
         self.connect();
         let lock = self.lock.as_ref().expect("checked above");
@@ -105,6 +112,7 @@ impl Engine {
             Sample::Reading(mut r) => {
                 if self.io.is_none() {
                     r.detail = self.detail.clone();
+                    r.code = self.code;
                 }
                 r
             }
@@ -120,6 +128,7 @@ impl Engine {
             // Until the retry, report this error, not "PawnIO missing".
             self.no_backend = Status::Error;
             self.detail = r.detail.clone();
+            self.code = r.code;
         }
         self.last = Some((r.clone(), Instant::now()));
         r

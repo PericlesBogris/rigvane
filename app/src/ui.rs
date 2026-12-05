@@ -1162,10 +1162,11 @@ fn page_servers(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
                             server_history(ui, st);
                         });
                     }
-                    if !st.detail.is_empty() {
+                    let detail = st.detail.text();
+                    if !detail.is_empty() {
                         ui.horizontal(|ui| {
                             ui.add_space(24.0);
-                            ui.label(RichText::new(&st.detail).font(regular(11.0)).color(SUB));
+                            ui.label(RichText::new(&detail).font(regular(11.0)).color(SUB));
                         });
                     }
                 }

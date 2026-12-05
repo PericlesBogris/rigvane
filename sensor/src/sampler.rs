@@ -1,7 +1,7 @@
 //! Turns one register read into a `Reading`. Hardware access sits behind two
 //! small traits so this logic can be tested without a driver.
 
-use vitalpane_proto::{plausible, tctl_from_raw, Reading, Status};
+use vitalpane_proto::{plausible, tctl_from_raw, ErrorCode, Reading, Status};
 
 /// SMN address of THM_TCON_CUR_TMP (current Tctl) on AMD family 17h–1Ah.
 pub const THM_TCON_CUR_TMP: u32 = 0x0005_9800;
@@ -21,14 +21,15 @@ pub trait MsrReader {
 /// usable; the reading then carries `no_backend` as its status.
 pub fn sample_intel(reader: Option<&mut dyn MsrReader>, no_backend: Status) -> Reading {
     use vitalpane_proto::cpu::{intel_temp, intel_tjmax, MSR_PACKAGE_THERM_STATUS, MSR_TEMPERATURE_TARGET, MSR_THERM_STATUS};
-    let mk = |status, cpu_c, detail: String| Reading {
+    let mk = |status, cpu_c, detail: String, code: Option<ErrorCode>| Reading {
         version: env!("CARGO_PKG_VERSION").to_string(),
         status,
         cpu_c,
         detail,
+        code,
     };
     let Some(reader) = reader else {
-        return mk(no_backend, None, String::new());
+        return mk(no_backend, None, String::new(), None);
     };
     // Old CPUs lack the target register; they use 100 °C.
     let tjmax = reader.read_msr(MSR_TEMPERATURE_TARGET).map(intel_tjmax).unwrap_or(100.0);
@@ -36,17 +37,17 @@ pub fn sample_intel(reader: Option<&mut dyn MsrReader>, no_backend: Status) -> R
     let t = match package {
         Some(t) => t,
         None => match reader.read_msr(MSR_THERM_STATUS) {
-            Err(e) => return mk(Status::Error, None, e),
+            Err(e) => return mk(Status::Error, None, e, Some(ErrorCode::ReadFailed)),
             Ok(v) => match intel_temp(tjmax, v, true) {
                 Some(t) => t,
-                None => return mk(Status::Error, None, "the CPU reports no valid temperature".into()),
+                None => return mk(Status::Error, None, "the CPU reports no valid temperature".into(), Some(ErrorCode::NoValidTemperature)),
             },
         },
     };
     if plausible(t) {
-        mk(Status::Ok, Some(t), String::new())
+        mk(Status::Ok, Some(t), String::new(), None)
     } else {
-        mk(Status::Error, None, format!("value out of range: {t:.1}"))
+        mk(Status::Error, None, format!("value out of range: {t:.1}"), Some(ErrorCode::OutOfRange))
     }
 }
 
@@ -67,6 +68,7 @@ pub fn held_reading(last: Option<(Reading, std::time::Duration)>) -> Reading {
             status: Status::Error,
             cpu_c: None,
             detail: "The PCI bus is held by another program.".into(),
+            code: Some(ErrorCode::BusBusy),
         },
     }
 }
@@ -80,26 +82,27 @@ pub enum Sample {
 /// Take one sample. `reader` is `None` when PawnIO is not usable; the reading
 /// then carries `no_backend` as its status.
 pub fn sample(reader: Option<&mut dyn SmnReader>, lock: &impl BusLock, offset: f32, no_backend: Status) -> Sample {
-    let mk = |status, cpu_c, detail: String| Reading {
+    let mk = |status, cpu_c, detail: String, code: Option<ErrorCode>| Reading {
         version: env!("CARGO_PKG_VERSION").to_string(),
         status,
         cpu_c,
         detail,
+        code,
     };
     let Some(reader) = reader else {
-        return Sample::Reading(mk(no_backend, None, String::new()));
+        return Sample::Reading(mk(no_backend, None, String::new(), None));
     };
     let Some(raw) = lock.with_lock(10, || reader.read_smn(THM_TCON_CUR_TMP)) else {
         return Sample::Skip;
     };
     Sample::Reading(match raw {
-        Err(e) => mk(Status::Error, None, e),
+        Err(e) => mk(Status::Error, None, e, Some(ErrorCode::ReadFailed)),
         Ok(raw) => {
             let t = tctl_from_raw(raw) + offset;
             if plausible(t) {
-                mk(Status::Ok, Some(t), String::new())
+                mk(Status::Ok, Some(t), String::new(), None)
             } else {
-                mk(Status::Error, None, format!("value out of range: {t:.1}"))
+                mk(Status::Error, None, format!("value out of range: {t:.1}"), Some(ErrorCode::OutOfRange))
             }
         }
     })
@@ -145,7 +148,25 @@ mod tests {
     }
 
     fn ok_reading(t: f32) -> Reading {
-        Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(t), detail: String::new() }
+        Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(t), detail: String::new(), code: None }
+    }
+
+    #[test]
+    fn every_error_says_what_went_wrong_with_a_code() {
+        use vitalpane_proto::ErrorCode;
+        // AMD: a failed read and an impossible value.
+        let s = reading(sample(Some(&mut FakeReader(Err("smn failed".into()))), &free(), 0.0, Status::NoPawnio));
+        assert_eq!((s.code, s.detail.as_str()), (Some(ErrorCode::ReadFailed), "smn failed"));
+        let s = reading(sample(Some(&mut FakeReader(Ok(0))), &free(), 0.0, Status::NoPawnio));
+        assert_eq!(s.code, Some(ErrorCode::OutOfRange));
+        // Intel: a failed read and no valid temperature.
+        assert_eq!(sample_intel(Some(&mut FakeMsr(vec![])), Status::NoPawnio).code, Some(ErrorCode::ReadFailed));
+        let mut r = FakeMsr(vec![(0x1A2, 100 << 16), (0x19C, 60 << 16)]);
+        assert_eq!(sample_intel(Some(&mut r), Status::NoPawnio).code, Some(ErrorCode::NoValidTemperature));
+        // The bus held by another program for too long.
+        assert_eq!(held_reading(None).code, Some(ErrorCode::BusBusy));
+        // A good reading carries no code.
+        assert_eq!(reading(sample(Some(&mut FakeReader(Ok(400 << 21))), &free(), 0.0, Status::NoPawnio)).code, None);
     }
     /// Answers from a table of (msr, value); anything else fails.
     struct FakeMsr(Vec<(u32, u64)>);

@@ -42,7 +42,7 @@ pub fn t(en: &'static str, el: &'static str) -> &'static str {
     pick(lang(), en, el)
 }
 
-fn pick(lang: Lang, en: &'static str, el: &'static str) -> &'static str {
+pub fn pick(lang: Lang, en: &'static str, el: &'static str) -> &'static str {
     match lang {
         Lang::En => en,
         Lang::El => el,
