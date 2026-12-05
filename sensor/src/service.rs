@@ -177,5 +177,6 @@ fn service_main(_args: Vec<OsString>) {
         }
     }
     stop_flag.store(true, Ordering::Relaxed);
+    crate::etw::stop();
     let _ = handle.set_service_status(status(ServiceState::Stopped, 0));
 }

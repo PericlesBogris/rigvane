@@ -21,6 +21,7 @@ whether your servers are up. Right on your desktop, from a single native exe.
 
 - **One file, no installer.** Download `VitalPane.exe`, run it, done.
 - **Real CPU temperature on AMD Ryzen and Intel Core** without keeping LibreHardwareMonitor running in the background.
+- **FPS in your games.** Frame rate and 1% low of the full-screen game in front, with no overlay injected into the game.
 - **Server monitoring built in.** Watch your sites over HTTP, TCP or ping and get a Windows notification when one goes down.
 - **Stays out of the way.** Transparent, optionally click-through, always on top, lives in the tray.
 - **Native and light.** Rust and egui. No Electron, no browser engine.
@@ -51,9 +52,11 @@ whether your servers are up. Right on your desktop, from a single native exe.
 |---|---|
 | **Network** | Live download and upload with a graph, session totals and peaks, MB/s or Mbps, adapter choice (virtual adapters skipped automatically) |
 | **System** | CPU, GPU (NVIDIA, AMD and Intel), RAM and VRAM usage, every drive (hide the ones you do not want) and disk speed, battery on laptops |
-| **Who is using it** | Hover over CPU, RAM or GPU to see the five busiest programs; hover over a drive for free space and speed |
-| **Temperatures** | CPU on AMD Ryzen and Intel Core through the optional VitalPane Sensor, GPU on NVIDIA cards |
-| **History** | Graphs of network, CPU, GPU, RAM, temperatures and ping over the last 5 minutes to 24 hours |
+| **Games** | Frames per second and the 1% low of the full-screen game in front, counted from Windows' own event log (nothing is injected into the game, so anti-cheat has nothing to see). Shown in borderless and windowed games: exclusive full screen hides every window on top |
+| **Who is using it** | Hover over CPU, RAM or GPU to see the five busiest programs, over the network speed for the programs using the network most, over a drive for free space and speed |
+| **Speed test** | Download, upload and ping against Cloudflare's speed test servers, run when you ask, with your earlier results kept |
+| **Temperatures and power** | CPU temperature and power in watts on AMD Ryzen and Intel Core through the optional VitalPane Sensor; GPU temperature and power on NVIDIA cards |
+| **History** | Graphs of network, CPU, GPU, RAM, temperatures, CPU power, ping and game frame rate over the last 5 minutes to 24 hours |
 | **Ping** | Latency graph and packet loss to any host |
 | **Servers & sites** | HTTP, TCP (`host:port`) and ping checks, notifications when a site goes down or comes back, uptime and reply times of the last 24 hours, days left on each site's TLS certificate |
 | **Alerts** | High CPU or GPU temperature, high ping or packet loss |
@@ -107,9 +110,13 @@ elevated step runs it only if it is exactly the release VitalPane was built for
 Enabling then copies `VitalPaneSensor.exe` and the PawnIO modules `AMDFamily17.bin` and
 `IntelMSR.bin` to `C:\Program Files\VitalPane\` and registers the `VitalPaneSensor` service
 (LocalSystem, starts with Windows, restarts itself if it fails). The service
-only reads the CPU temperature registers (AMD family 17h to 1Ah: Ryzen,
-Threadripper; Intel Core and newer) and writes the value to a local, read-only named pipe. It makes no
+reads the CPU temperature and energy registers (AMD family 17h to 1Ah: Ryzen,
+Threadripper; Intel Core and newer). From Windows' own event log (ETW) it counts, per
+program, the frames shown on screen and the bytes sent and received; it reads only the
+process ID, the time and the byte count of those events, never addresses or contents.
+It writes the numbers to a local, read-only named pipe. It makes no
 network connections and accepts no input. It loads only Windows' own DLLs and PawnIO.
+The frame rate, the CPU power and the network use per program need the sensor.
 (The PawnIO download above is done by the widget, not by the service.)
 
 **Uninstall** on the same page removes the service and the files VitalPane

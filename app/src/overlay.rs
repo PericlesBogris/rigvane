@@ -51,6 +51,17 @@ fn ping_color(ms: Option<f32>) -> Color32 {
     }
 }
 
+/// Green from 60 fps, yellow from 30, red below.
+fn fps_color(fps: f32) -> Color32 {
+    if fps >= 60.0 {
+        GOOD
+    } else if fps >= 30.0 {
+        WARN
+    } else {
+        BAD
+    }
+}
+
 fn ping_str(ms: Option<f32>, resolved: bool) -> String {
     match ms {
         Some(m) if m < 1.0 => "<1".into(),
@@ -87,6 +98,7 @@ enum Item {
     Disk(u8),
     Battery,
     Servers,
+    Game,
 }
 
 struct Show {
@@ -101,6 +113,7 @@ struct Show {
     disk: bool,
     battery: bool,
     temps: bool,
+    game: bool,
     servers: bool,
     /// Order of the one-line and row styles, and of the Card tiles.
     line: Vec<Metric>,
@@ -119,6 +132,7 @@ impl Show {
             Metric::Disk => self.disk,
             Metric::Battery => self.battery,
             Metric::Servers => self.servers,
+            Metric::Game => self.game,
         }
     }
 }
@@ -134,6 +148,7 @@ fn item_of(m: Metric) -> Item {
         Metric::Disk => Item::Disk(0),
         Metric::Battery => Item::Battery,
         Metric::Servers => Item::Servers,
+        Metric::Game => Item::Game,
     }
 }
 
@@ -151,6 +166,7 @@ fn show(s: &Settings, d: &Data) -> Show {
         battery: s.show_battery && d.sys.battery.is_some(),
         temps: s.show_temps,
         servers: s.show_monitors && !s.monitors.is_empty(),
+        game: s.show_game && d.sys.game.is_some(),
         line: s.ordered(false),
         card: s.ordered(true),
     };
@@ -214,6 +230,7 @@ fn inline_width(item: Item, sh: &Show) -> f32 {
         Item::Ram | Item::Vram => 80.0,
         Item::Disk(_) | Item::Battery => 84.0,
         Item::Servers => 84.0,
+        Item::Game => 112.0,
     }
 }
 
@@ -511,7 +528,7 @@ fn item_val(item: Item, sys: &SysSnap, pal: &Palette) -> Val {
             label: "CPU".into(),
             pct: Some(sys.cpu_usage),
             temp: sys.cpu_temp,
-            detail: String::new(),
+            detail: sys.cpu_power.map(|w| format!("{w:.0} W")).unwrap_or_default(),
             color: pal.down,
         },
         Item::Gpu => {
@@ -623,6 +640,15 @@ fn inline_item(p: &Painter, x: f32, cy: f32, item: Item, d: &Data, s: &Settings,
             }
             runs(p, pos2(x, cy), Align2::LEFT_CENTER, &parts);
         }
+        Item::Game => {
+            let g = d.sys.game.clone().unwrap_or_default();
+            let parts = vec![
+                ("FPS ".to_string(), semibold(size * 0.72), pal.dim),
+                (format!("{:.0}", g.fps), semibold(size), fps_color(g.fps)),
+                (format!("  1% {:.0}", g.low), regular(size * 0.72), pal.dim),
+            ];
+            runs(p, pos2(x, cy), Align2::LEFT_CENTER, &parts);
+        }
         Item::Servers => {
             let sm = servers(d.mons, s.monitors.len());
             let c = if sm.down > 0 { BAD } else if sm.up == sm.total { GOOD } else { pal.dim };
@@ -661,6 +687,15 @@ fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette,
     let inner = rect.shrink2(vec2(10.0 * k, 8.0 * k));
     let mid = inner.top() + 22.0 * k;
 
+    if item == Item::Game {
+        let g = d.sys.game.clone().unwrap_or_default();
+        p.text(inner.left_top(), Align2::LEFT_TOP, "FPS", semibold(9.5 * k), with_alpha(pal.up, 0.95));
+        p.text(inner.right_top(), Align2::RIGHT_TOP, truncate(&g.name, 18), regular(9.5 * k), pal.dim);
+        runs(p, pos2(inner.left(), mid), Align2::LEFT_CENTER, &[(format!("{:.0}", g.fps), semibold(18.0 * k), fps_color(g.fps)), (" fps".into(), regular(12.0 * k), pal.dim)]);
+        p.text(pos2(inner.right(), mid + 2.0 * k), Align2::RIGHT_CENTER, format!("1% low {:.0}", g.low), regular(9.5 * k), pal.dim);
+        return;
+    }
+
     if item == Item::Ping {
         let ms = d.ping.last;
         p.text(inner.left_top(), Align2::LEFT_TOP, "PING", semibold(9.5 * k), pal.dim);
@@ -695,7 +730,7 @@ fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette,
             p.text(inner.right_top(), Align2::RIGHT_TOP, "–°C", semibold(11.0 * k), pal.dim);
         }
     }
-    if !(sh.temps && v.temp.is_some()) && !v.detail.is_empty() && item == Item::Gpu {
+    if !(sh.temps && v.temp.is_some()) && !v.detail.is_empty() && matches!(item, Item::Cpu | Item::Gpu) {
         p.text(inner.right_top(), Align2::RIGHT_TOP, &v.detail, regular(9.5 * k), pal.dim);
     }
     runs(
@@ -707,7 +742,7 @@ fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette,
             ("%".into(), regular(12.0 * k), pal.dim),
         ],
     );
-    if matches!(item, Item::Ram | Item::Vram | Item::Disk(_) | Item::Battery) || (item == Item::Gpu && sh.temps && v.temp.is_some()) {
+    if matches!(item, Item::Ram | Item::Vram | Item::Disk(_) | Item::Battery) || (matches!(item, Item::Cpu | Item::Gpu) && sh.temps && v.temp.is_some()) {
         p.text(pos2(inner.right(), mid + 2.0 * k), Align2::RIGHT_CENTER, &v.detail, regular(9.5 * k), pal.dim);
     }
     let b = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 4.0 * k), pos2(inner.right(), inner.bottom()));
@@ -802,12 +837,14 @@ pub enum Hover {
     Gpu,
     /// Every drive, and the read and write speed.
     Disk,
+    /// The programs using the network most, and the last speed test.
+    Net,
 }
 
 impl Hover {
     /// Needs the list of busiest programs.
     pub fn wants_programs(self) -> bool {
-        matches!(self, Hover::Cpu | Hover::Ram | Hover::Gpu)
+        matches!(self, Hover::Cpu | Hover::Ram | Hover::Gpu | Hover::Net)
     }
 }
 
@@ -817,6 +854,7 @@ fn hover_of(item: Item, style: Style) -> Option<Hover> {
         Item::Ram => Some(Hover::Ram),
         Item::Gpu | Item::Vram => Some(Hover::Gpu),
         Item::Disk(_) => Some(Hover::Disk),
+        Item::Down | Item::Up => Some(Hover::Net),
         // The Card style lists every server already.
         Item::Servers if style != Style::Card => Some(Hover::Servers),
         _ => None,
@@ -826,7 +864,14 @@ fn hover_of(item: Item, style: Style) -> Option<Hover> {
 /// The areas of the widget that open a popup.
 pub fn hover_areas(rect: Rect, s: &Settings, d: &Data) -> Vec<(Hover, Rect)> {
     let sh = show(s, d);
-    item_rects(rect, s, &sh).into_iter().filter_map(|(it, r)| hover_of(it, s.style).map(|h| (h, r))).collect()
+    let mut v: Vec<(Hover, Rect)> = item_rects(rect, s, &sh).into_iter().filter_map(|(it, r)| hover_of(it, s.style).map(|h| (h, r))).collect();
+    if s.style == Style::Card && sh.net {
+        let k = s.scale;
+        let inner = rect.shrink(CARD_PAD * k);
+        let top = inner.top() + CARD_HEADER * k;
+        v.push((Hover::Net, Rect::from_min_max(pos2(inner.left(), top), pos2(inner.right(), top + (CARD_NUMS + CARD_GRAPH) * k))));
+    }
+    v
 }
 
 /// The popup for the point under the pointer, and the area it belongs to.
@@ -838,18 +883,23 @@ const LIST_W: f32 = 260.0;
 const LIST_PAD: f32 = 10.0;
 /// Programs listed in a popup (a fixed number of rows keeps its size steady).
 const TOP_ROWS: usize = 5;
+/// Programs listed in the network popup.
+const NET_ROWS: usize = 3;
 
 fn popup_rows(s: &Settings, hover: Hover, sys: &SysSnap) -> usize {
     match hover {
         Hover::Servers => s.monitors.len().max(1),
         Hover::Cpu | Hover::Ram | Hover::Gpu => 1 + TOP_ROWS,
         Hover::Disk => 1 + sys.disks.len().max(1),
+        Hover::Net => 2 + NET_ROWS,
     }
 }
 
 /// Size of a popup, in points.
 pub fn popup_size(s: &Settings, hover: Hover, sys: &SysSnap) -> Vec2 {
-    vec2(LIST_W, LIST_PAD * 2.0 + CHIP_H * popup_rows(s, hover, sys) as f32) * s.scale
+    // Download and upload per program need more room than a percentage.
+    let w = if hover == Hover::Net { LIST_W + 80.0 } else { LIST_W };
+    vec2(w, LIST_PAD * 2.0 + CHIP_H * popup_rows(s, hover, sys) as f32) * s.scale
 }
 
 /// "931 GB", "1.82 TB", "512 MB".
@@ -924,6 +974,29 @@ pub fn draw_popup(p: &Painter, rect: Rect, s: &Settings, hover: Hover, sys: &Sys
         Hover::Cpu => list("CPU", sys.top.as_ref().map(|t| t.cpu.iter().map(|(n, c)| (n.clone(), format!("{c:.1}%"))).collect())),
         Hover::Ram => list("RAM", sys.top.as_ref().map(|t| t.ram.iter().map(|(n, m)| (n.clone(), size_str(*m))).collect())),
         Hover::Gpu => list("GPU", sys.top.as_ref().map(|t| t.gpu.iter().map(|(n, g)| (n.clone(), format!("{g:.0}%"))).collect())),
+        Hover::Net => {
+            let rate = |v: f64| {
+                let (n, u) = fmt_rate(v, s.units);
+                format!("{n} {u}")
+            };
+            popup_row(p, row(0), t("NETWORK", "ΔΙΚΤΥΟ"), programs, true, &pal, k);
+            let progs = sys.top.as_ref().map(|t| t.net.clone());
+            match progs {
+                _ if !sys.sensor_live => popup_row(p, row(1), t("Needs VitalPane Sensor", "Χρειάζεται το VitalPane Sensor"), "", false, &pal, k),
+                None => popup_row(p, row(1), "…", "", false, &pal, k),
+                Some(v) if v.is_empty() => popup_row(p, row(1), "—", "", false, &pal, k),
+                Some(v) => {
+                    for (i, (name, down, up)) in v.iter().take(NET_ROWS).enumerate() {
+                        popup_row(p, row(i + 1), name, &format!("↓ {}  ↑ {}", rate(*down as f64), rate(*up as f64)), false, &pal, k);
+                    }
+                }
+            }
+            let last = match s.speed_tests.last() {
+                Some(r) => format!("↓ {}  ↑ {}  ·  {:.0} ms", rate(r.down), rate(r.up), r.ping_ms),
+                None => t("not run yet", "δεν έχει γίνει").into(),
+            };
+            popup_row(p, row(1 + NET_ROWS), t("Speed test", "Τεστ ταχύτητας"), &last, false, &pal, k);
+        }
         Hover::Disk => {
             let rate = |v: f64| {
                 let (n, u) = fmt_rate(v, Units::Bytes);
@@ -992,6 +1065,11 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
                             parts.push((" ms".into(), regular(10.0 * k), pal.dim));
                         }
                         runs(p, pos2(right, cy), Align2::RIGHT_CENTER, &parts);
+                    }
+                    Item::Game => {
+                        let g = d.sys.game.clone().unwrap_or_default();
+                        p.text(pos2(rect.left() + pad, cy), Align2::LEFT_CENTER, "FPS", semibold(10.0 * k), pal.dim);
+                        runs(p, pos2(right, cy), Align2::RIGHT_CENTER, &[(format!("1% {:.0}  ", g.low), regular(10.0 * k), pal.dim), (format!("{:.0}", g.fps), semibold(14.0 * k), fps_color(g.fps))]);
                     }
                     Item::Servers => {
                         let sm = servers(d.mons, s.monitors.len());

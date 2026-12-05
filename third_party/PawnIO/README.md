@@ -14,8 +14,11 @@ temperature: `AMDFamily17` on AMD family 17h-1Ah processors (Ryzen, Threadripper
 - License: LGPL-2.1-or-later (see `LICENSE`)
 
 A test in `sensor/src/files.rs` checks both hashes. From `IntelMSR` the sensor calls only
-`ioctl_read_msr`, for the three temperature registers (0x1A2, 0x1B1, 0x19C). The module
-can also write a few registers; VitalPane Sensor never calls that function.
+`ioctl_read_msr`, for the three temperature registers (0x1A2, 0x1B1, 0x19C) and the two
+package power registers (0x606 power unit, 0x611 package energy). From `AMDFamily17` it calls
+`ioctl_read_smn` for the temperature (0x59800) and `ioctl_read_msr` for the package power
+(0xC0010299 power unit, 0xC001029B package energy). Both modules can also write a few
+registers; VitalPane Sensor never calls those functions.
 
 The PawnIO driver itself is not included. When it is missing, VitalPane downloads
 the official installer and the elevated sensor runs it only after checking it:

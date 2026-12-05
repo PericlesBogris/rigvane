@@ -67,7 +67,7 @@ mod tests {
     use super::*;
 
     fn r(status: Status, c: Option<f32>) -> Reading {
-        Reading { version: "1.0.0".into(), status, cpu_c: c, detail: String::new(), code: None }
+        Reading { version: "1.0.0".into(), status, cpu_c: c, detail: String::new(), code: None, ..Default::default() }
     }
     #[test]
     fn sensor_value_fresh_ok() {

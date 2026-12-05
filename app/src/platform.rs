@@ -78,6 +78,80 @@ pub fn ui_langid() -> u16 {
     0x0409
 }
 
+/// Whether a window rectangle covers a monitor rectangle ([left, top, right, bottom]).
+pub fn covers(win: [i32; 4], mon: [i32; 4]) -> bool {
+    win[0] <= mon[0] && win[1] <= mon[1] && win[2] >= mon[2] && win[3] >= mon[3]
+}
+
+/// The process of the window in front when it fills its whole monitor (a
+/// full-screen or borderless game); never the desktop or VitalPane itself.
+#[cfg(windows)]
+pub fn full_screen_app() -> Option<u32> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindowRect, GetWindowThreadProcessId};
+    unsafe {
+        let w = GetForegroundWindow();
+        if w.is_null() || w == GetShellWindow() {
+            return None;
+        }
+        // The desktop behind the icons fills the screen too.
+        let mut class = [0u16; 32];
+        let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32);
+        if n > 0 && matches!(String::from_utf16_lossy(&class[..n as usize]).as_str(), "WorkerW" | "Progman") {
+            return None;
+        }
+        let mut r: RECT = std::mem::zeroed();
+        if GetWindowRect(w, &mut r) == 0 {
+            return None;
+        }
+        let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
+        if m.is_null() {
+            return None;
+        }
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(m, &mut mi) == 0 {
+            return None;
+        }
+        let mon = mi.rcMonitor;
+        if !covers([r.left, r.top, r.right, r.bottom], [mon.left, mon.top, mon.right, mon.bottom]) {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(w, &mut pid);
+        (pid != 0 && pid != GetCurrentProcessId()).then_some(pid)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn full_screen_app() -> Option<u32> {
+    None
+}
+
+/// "2026-12-05 18:42" in this PC's time zone, from Unix seconds.
+#[cfg(windows)]
+pub fn local_time(unix: i64) -> String {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let ticks = (unix.max(0) as u64 + 11_644_473_600) * 10_000_000;
+    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    unsafe {
+        let mut utc: SYSTEMTIME = std::mem::zeroed();
+        let mut local: SYSTEMTIME = std::mem::zeroed();
+        if FileTimeToSystemTime(&ft, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0 {
+            return String::new();
+        }
+        format!("{:04}-{:02}-{:02} {:02}:{:02}", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn local_time(_unix: i64) -> String {
+    String::new()
+}
+
 /// If NetPulse started with Windows, make VitalPane start instead: write the
 /// new entry first, then remove the old one.
 #[cfg(windows)]
@@ -281,6 +355,18 @@ pub fn close_other_instances() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_window_counts_as_full_screen_when_it_covers_its_monitor() {
+        let mon = [0, 0, 2560, 1440];
+        assert!(covers([0, 0, 2560, 1440], mon));
+        // exclusive or borderless games may overhang the edges
+        assert!(covers([-8, -8, 2568, 1448], mon));
+        // a maximised window leaves the taskbar visible
+        assert!(!covers([-8, -8, 2568, 1400], mon));
+        // a second monitor to the right
+        assert!(covers([2560, 0, 4480, 1080], [2560, 0, 4480, 1080]));
+        assert!(!covers([0, 0, 1280, 720], mon));
+    }
     #[test]
     fn other_instances() {
         for n in ["VitalPane.exe", "vitalpane-v1.0.exe", "NetPulse.exe", "NetPulse-v1.5.exe"] {

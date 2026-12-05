@@ -17,6 +17,7 @@ mod platform;
 mod sensor_client;
 mod sensor_install;
 mod secret;
+mod speedtest;
 mod settings;
 mod ssl;
 mod sys;
@@ -97,6 +98,7 @@ struct App {
     remote_status: remote::Status,
     /// A chat ID found by "Find", waiting to go into the settings.
     telegram_chat: Arc<Mutex<Option<String>>>,
+    speed: speedtest::Shared,
     cpu_alarm: notify::Alarm,
     gpu_alarm: notify::Alarm,
     ping_alarm: notify::Alarm,
@@ -259,6 +261,7 @@ impl App {
             update_notified: None,
             remote_status: Default::default(),
             telegram_chat: Default::default(),
+            speed: Default::default(),
             cpu_alarm: notify::Alarm::default(),
             gpu_alarm: notify::Alarm::default(),
             ping_alarm: notify::Alarm::default(),
@@ -545,6 +548,15 @@ impl App {
         }
     }
 
+    /// Keep a finished speed test, also when the settings window was closed meanwhile.
+    fn collect_speed_test(&mut self) {
+        let Ok(mut st) = self.speed.lock() else { return };
+        if let speedtest::Phase::Done(r) = st.phase {
+            speedtest::keep(&mut self.s.speed_tests, r);
+            st.phase = speedtest::Phase::Idle;
+        }
+    }
+
     fn alerts(&mut self) {
         let cool = Duration::from_secs(600);
         if self.s.alert_temps && self.snap.ready {
@@ -651,10 +663,13 @@ impl eframe::App for App {
                     self.snap.cpu_temp,
                     gpu.and_then(|g| g.temp),
                     self.ping_snap.last.filter(|_| self.s.show_ping),
+                    self.snap.cpu_power,
+                    self.snap.game.as_ref().map(|g| g.fps),
                 ],
             );
         }
         self.sync_background();
+        self.collect_speed_test();
         self.alerts();
         let wait = interval.saturating_sub(self.last_tick.elapsed());
         // Keep the tray responsive even between samples.
@@ -778,6 +793,7 @@ impl eframe::App for App {
                     update::VERSION,
                 )
             };
+            let speed_snap = self.speed.lock().map(|g| g.clone()).unwrap_or_default();
             let live = ui::Live {
                 history: &self.history,
                 now: self.history_t0 + self.started.elapsed().as_secs_f64(),
@@ -790,6 +806,7 @@ impl eframe::App for App {
                 sensor_op: &sensor_op,
                 autostart_error: self.autostart_error.as_deref(),
                 remote_status: self.remote_status.lock().ok().and_then(|g| g.clone()),
+                speed: &speed_snap,
             };
             let mut page = self.page;
             let mut close = false;
@@ -857,6 +874,9 @@ impl eframe::App for App {
                     sensor_install::launch_elevated("--self-uninstall", false, self.sensor_op.clone());
                 }
                 ui::Action::OpenUrl(u) => platform::open_url(&u),
+                ui::Action::SpeedTest => {
+                    speedtest::start(&self.speed);
+                }
                 ui::Action::None => {}
             }
             if let Some(id) = self.telegram_chat.lock().ok().and_then(|mut f| f.take()) {

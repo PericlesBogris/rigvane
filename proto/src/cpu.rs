@@ -54,6 +54,30 @@ pub fn intel_temp(tjmax: f32, status: u64, has_valid_bit: bool) -> Option<f32> {
     }
     Some(tjmax - ((status >> 16) & 0x7F) as f32)
 }
+/// Registers for CPU package power ("RAPL"): (power unit, package energy counter).
+pub fn power_msrs(kind: CpuKind) -> (u32, u32) {
+    match kind {
+        CpuKind::Intel => (0x606, 0x611),
+        CpuKind::Amd17 => (0xC001_0299, 0xC001_029B),
+    }
+}
+
+/// Joules per step of the energy counter: bits 12:8 of the power unit register
+/// give it as 1/2^n J.
+pub fn energy_unit(unit_reg: u64) -> f64 {
+    1.0 / (1u64 << ((unit_reg >> 8) & 0x1F)) as f64
+}
+
+/// Average package power between two reads of the 32-bit energy counter, which
+/// wraps around. `None` when no time passed or the value is not believable.
+pub fn package_watts(prev: u32, now: u32, unit: f64, secs: f64) -> Option<f32> {
+    if secs <= 0.0 {
+        return None;
+    }
+    let w = now.wrapping_sub(prev) as f64 * unit / secs;
+    (w.is_finite() && (0.0..1000.0).contains(&w)).then_some(w as f32)
+}
+
 
 /// True on this PC's CPU.
 #[cfg(target_arch = "x86_64")]
@@ -119,6 +143,28 @@ mod tests {
         assert_eq!(cpu_kind("GenuineIntel", 0x13), Some(CpuKind::Intel));
         assert_eq!(cpu_kind("GenuineIntel", 5), None);
         assert_eq!(cpu_kind("GenuineIntel", 15), None);
+    }
+    #[test]
+    fn energy_unit_from_the_power_unit_register() {
+        // Intel default: ESU 14 (61 uJ); AMD Zen: ESU 16 (15.3 uJ). Other fields do not matter.
+        assert_eq!(energy_unit(0x000A_0E03), 1.0 / 16384.0);
+        assert_eq!(energy_unit(0x000A_1003), 1.0 / 65536.0);
+    }
+    #[test]
+    fn package_watts_from_two_counter_reads() {
+        let unit = 1.0 / 16384.0;
+        // 65 J in 2 s
+        assert_eq!(package_watts(1000, 1000 + 65 * 16384 * 2, unit, 2.0), Some(65.0));
+        // the 32-bit counter wraps
+        assert_eq!(package_watts(u32::MAX - 16383, 16384, unit, 1.0), Some(2.0));
+        // no time passed, or nonsense: no value
+        assert_eq!(package_watts(0, 100, unit, 0.0), None);
+        assert_eq!(package_watts(0, u32::MAX / 2, unit, 0.001), None);
+    }
+    #[test]
+    fn power_registers_per_cpu_kind() {
+        assert_eq!(power_msrs(CpuKind::Intel), (0x606, 0x611));
+        assert_eq!(power_msrs(CpuKind::Amd17), (0xC001_0299, 0xC001_029B));
     }
     #[test]
     fn intel_tjmax_from_the_target_register() {

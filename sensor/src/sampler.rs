@@ -27,6 +27,7 @@ pub fn sample_intel(reader: Option<&mut dyn MsrReader>, no_backend: Status) -> R
         cpu_c,
         detail,
         code,
+        ..Default::default()
     };
     let Some(reader) = reader else {
         return mk(no_backend, None, String::new(), None);
@@ -69,6 +70,7 @@ pub fn held_reading(last: Option<(Reading, std::time::Duration)>) -> Reading {
             cpu_c: None,
             detail: "The PCI bus is held by another program.".into(),
             code: Some(ErrorCode::BusBusy),
+            ..Default::default()
         },
     }
 }
@@ -88,6 +90,7 @@ pub fn sample(reader: Option<&mut dyn SmnReader>, lock: &impl BusLock, offset: f
         cpu_c,
         detail,
         code,
+        ..Default::default()
     };
     let Some(reader) = reader else {
         return Sample::Reading(mk(no_backend, None, String::new(), None));
@@ -106,6 +109,32 @@ pub fn sample(reader: Option<&mut dyn SmnReader>, lock: &impl BusLock, offset: f
             }
         }
     })
+}
+
+/// CPU package power from the energy counter, between one call and the next.
+pub struct PowerMeter {
+    unit_msr: u32,
+    energy_msr: u32,
+    last: Option<(u32, std::time::Instant)>,
+}
+
+impl PowerMeter {
+    pub fn new(kind: vitalpane_proto::cpu::CpuKind) -> Self {
+        let (unit_msr, energy_msr) = vitalpane_proto::cpu::power_msrs(kind);
+        Self { unit_msr, energy_msr, last: None }
+    }
+
+    /// Watts since the previous call; `None` on the first call and after a failed read.
+    pub fn sample(&mut self, reader: &mut dyn MsrReader, now: std::time::Instant) -> Option<f32> {
+        let read = reader.read_msr(self.unit_msr).and_then(|u| reader.read_msr(self.energy_msr).map(|e| (u, e as u32)));
+        let Ok((unit, energy)) = read else {
+            self.last = None;
+            return None;
+        };
+        let prev = self.last.replace((energy, now));
+        let (e0, t0) = prev?;
+        vitalpane_proto::cpu::package_watts(e0, energy, vitalpane_proto::cpu::energy_unit(unit), now.duration_since(t0).as_secs_f64())
+    }
 }
 
 #[cfg(test)]
@@ -148,7 +177,7 @@ mod tests {
     }
 
     fn ok_reading(t: f32) -> Reading {
-        Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(t), detail: String::new(), code: None }
+        Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(t), detail: String::new(), code: None, ..Default::default() }
     }
 
     #[test]
@@ -256,5 +285,34 @@ mod tests {
         let s = reading(sample(Some(&mut r), &free(), 0.0, Status::NoPawnio));
         assert_eq!(s.status, Status::Error);
         assert_eq!(s.detail, "x");
+    }
+
+    #[test]
+    fn power_meter_gives_watts_from_the_second_read_on() {
+        use std::time::{Duration, Instant};
+        use vitalpane_proto::cpu::CpuKind;
+        let t0 = Instant::now();
+        let mut m = PowerMeter::new(CpuKind::Intel);
+        // ESU 14: 16384 steps per joule
+        let mut r = FakeMsr(vec![(0x606, 0x0E00), (0x611, 1_000)]);
+        assert_eq!(m.sample(&mut r, t0), None);
+        r.0[1].1 = 1_000 + 16384 * 90;
+        assert_eq!(m.sample(&mut r, t0 + Duration::from_secs(2)), Some(45.0));
+        // a failed read forgets the previous value instead of averaging across the gap
+        let mut broken = FakeMsr(vec![]);
+        assert_eq!(m.sample(&mut broken, t0 + Duration::from_secs(4)), None);
+        r.0[1].1 = 1_000 + 16384 * 200;
+        assert_eq!(m.sample(&mut r, t0 + Duration::from_secs(6)), None);
+    }
+    #[test]
+    fn power_meter_reads_the_amd_registers_on_amd() {
+        use std::time::{Duration, Instant};
+        use vitalpane_proto::cpu::CpuKind;
+        let t0 = Instant::now();
+        let mut m = PowerMeter::new(CpuKind::Amd17);
+        let mut r = FakeMsr(vec![(0xC001_0299, 0x1000), (0xC001_029B, 0)]);
+        m.sample(&mut r, t0);
+        r.0[1].1 = 65536 * 30;
+        assert_eq!(m.sample(&mut r, t0 + Duration::from_secs(1)), Some(30.0));
     }
 }

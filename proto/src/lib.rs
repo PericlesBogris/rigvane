@@ -10,17 +10,19 @@ pub const MAX_LINE: usize = 4096;
 /// A reading this old (or older) is no longer shown.
 pub const STALE_AFTER: Duration = Duration::from_secs(10);
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Ok,
     NoPawnio,
     Unsupported,
+    #[default]
     Error,
 }
 
 /// One line sent by the sensor service, about every 2 seconds.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+/// Fields added after 1.4 are left out when empty, so older apps read the same line.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Reading {
     /// Version of the sensor service.
     pub version: String,
@@ -32,7 +34,38 @@ pub struct Reading {
     /// What went wrong, so the app can say it in its own language.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_code")]
     pub code: Option<ErrorCode>,
+    /// CPU package power in watts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_w: Option<f32>,
+    /// Programs that showed frames in the last sample period, most frames first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fps: Vec<Fps>,
+    /// Programs that used the network in the last sample period, busiest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub net: Vec<NetUse>,
 }
+
+/// Frame rate of one program.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct Fps {
+    pub pid: u32,
+    /// Frames per second over the sample period.
+    pub fps: f32,
+    /// "1% low": the frame rate of the slowest 1% of frames.
+    pub low: f32,
+}
+
+/// Network traffic of one program, in bytes per second.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct NetUse {
+    pub pid: u32,
+    pub down: f32,
+    pub up: f32,
+}
+
+/// Most programs a reading lists, so a line stays well under `MAX_LINE`.
+pub const MAX_FPS: usize = 8;
+pub const MAX_NET: usize = 10;
 
 /// Why the sensor has no temperature.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,7 +175,7 @@ mod tests {
 
     #[test]
     fn error_codes_travel_with_the_reading() {
-        let r = Reading { version: "1.3.1".into(), status: Status::Error, cpu_c: None, detail: "PawnIO is not installed.".into(), code: Some(ErrorCode::PawnioMissing) };
+        let r = Reading { version: "1.3.1".into(), status: Status::Error, cpu_c: None, detail: "PawnIO is not installed.".into(), code: Some(ErrorCode::PawnioMissing), ..Default::default() };
         let line = encode(&r);
         assert!(line.contains("\"code\":\"pawnio_missing\""), "{line}");
         assert_eq!(decode(&line), Some(r));
@@ -155,7 +188,7 @@ mod tests {
         let newer = decode(r#"{"version":"9.0.0","status":"error","cpu_c":null,"detail":"y","code":"from_the_future"}"#).unwrap();
         assert_eq!((newer.code, newer.detail.as_str()), (None, "y"));
         // No code, no field: what older apps read stays the same.
-        let ok = Reading { version: "1.3.1".into(), status: Status::Ok, cpu_c: Some(50.0), detail: String::new(), code: None };
+        let ok = Reading { version: "1.3.1".into(), status: Status::Ok, cpu_c: Some(50.0), detail: String::new(), code: None, ..Default::default() };
         assert!(!encode(&ok).contains("code"));
     }
 
@@ -198,10 +231,44 @@ mod tests {
     }
     #[test]
     fn roundtrip() {
-        let r = Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(48.5), detail: String::new(), code: None };
+        let r = Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(48.5), detail: String::new(), code: None, ..Default::default() };
         let line = encode(&r);
         assert!(line.ends_with('\n') && !line.trim_end().contains('\n'));
         assert_eq!(decode(line.trim_end()), Some(r));
+    }
+    #[test]
+    fn power_frames_and_traffic_travel_with_the_reading() {
+        let r = Reading {
+            version: "1.5.0".into(),
+            status: Status::Ok,
+            cpu_c: Some(50.0),
+            cpu_w: Some(65.5),
+            fps: vec![Fps { pid: 4242, fps: 144.0, low: 98.5 }],
+            net: vec![NetUse { pid: 77, down: 1.5e6, up: 2e4 }],
+            ..Default::default()
+        };
+        assert_eq!(decode(&encode(&r)), Some(r));
+    }
+    #[test]
+    fn a_line_from_an_older_sensor_has_no_power_frames_or_traffic() {
+        let old = decode(r#"{"version":"1.4.2","status":"ok","cpu_c":51.0,"detail":""}"#).unwrap();
+        assert_eq!((old.cpu_w, old.fps.len(), old.net.len()), (None, 0, 0));
+        // and an older app sees exactly the fields it knows when there is nothing new
+        let line = encode(&Reading { version: "1.5.0".into(), status: Status::Ok, cpu_c: Some(51.0), ..Default::default() });
+        assert!(!line.contains("cpu_w") && !line.contains("fps") && !line.contains("net"), "{line}");
+    }
+    #[test]
+    fn a_full_reading_fits_in_one_line() {
+        let r = Reading {
+            version: "10.10.10".into(),
+            status: Status::Error,
+            detail: "x".repeat(300),
+            cpu_w: Some(999.9),
+            fps: vec![Fps { pid: u32::MAX, fps: 12345.678, low: 12345.678 }; MAX_FPS],
+            net: vec![NetUse { pid: u32::MAX, down: 1.234_567_8e12, up: 1.234_567_8e12 }; MAX_NET],
+            ..Default::default()
+        };
+        assert!(encode(&r).len() < MAX_LINE / 2);
     }
     #[test]
     fn decode_rejects_garbage() {

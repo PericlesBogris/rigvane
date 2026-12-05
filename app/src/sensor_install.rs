@@ -339,7 +339,7 @@ mod tests {
     }
     #[test]
     fn view_order() {
-        let ok = Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(50.0), detail: String::new(), code: None };
+        let ok = Reading { version: "1.0.0".into(), status: Status::Ok, cpu_c: Some(50.0), detail: String::new(), code: None, ..Default::default() };
         let old = Reading { version: "0.9.0".into(), ..ok.clone() };
         let d = Duration::from_secs(1);
         let v = |b, s, p, i, l| sensor_view(b, s, p, i, l, "1.0.0");

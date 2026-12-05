@@ -24,6 +24,8 @@ pub struct Engine {
     last_try: Option<Instant>,
     /// Last published sample and when it was taken (not repeated holds).
     last: Option<(Reading, Instant)>,
+    power: Option<crate::PowerMeter>,
+    activity: Option<crate::etw::Shared>,
 }
 
 impl Engine {
@@ -42,6 +44,8 @@ impl Engine {
             code: None,
             last_try: None,
             last: None,
+            power: cpu_kind(&vendor, family).map(crate::PowerMeter::new),
+            activity: crate::etw::start(),
         }
     }
 
@@ -81,11 +85,20 @@ impl Engine {
         }
     }
 
-    /// The reading to publish now (the previous one when the bus was busy).
+    /// The reading to publish now, with the frame rates and network use of the last period.
     pub fn tick(&mut self) -> Reading {
+        let mut r = self.temperature();
+        if let Some(a) = &self.activity {
+            (r.fps, r.net) = crate::etw::take(a);
+        }
+        r
+    }
+
+    /// The temperature reading (the previous one when the bus was busy).
+    fn temperature(&mut self) -> Reading {
         let version = env!("CARGO_PKG_VERSION").to_string();
         let Some(kind) = self.kind else {
-            return Reading { version, status: Status::Unsupported, cpu_c: None, detail: "This CPU is not supported.".into(), code: Some(ErrorCode::CpuUnsupported) };
+            return Reading { version, status: Status::Unsupported, cpu_c: None, detail: "This CPU is not supported.".into(), code: Some(ErrorCode::CpuUnsupported), ..Default::default() };
         };
         if kind == CpuKind::Intel {
             // MSRs are read on the CPU itself: no PCI bus lock is involved.
@@ -102,7 +115,7 @@ impl Engine {
             self.lock = PciMutex::new();
         }
         if self.lock.is_none() {
-            return Reading { version, status: Status::Error, cpu_c: None, detail: "Global\\Access_PCI".into(), code: Some(ErrorCode::PciLock) };
+            return Reading { version, status: Status::Error, cpu_c: None, detail: "Global\\Access_PCI".into(), code: Some(ErrorCode::PciLock), ..Default::default() };
         }
         self.connect();
         let lock = self.lock.as_ref().expect("checked above");
@@ -121,7 +134,12 @@ impl Engine {
     }
 
     /// Remember the reading; a failing driver gets reopened on the next retry.
-    fn publish(&mut self, r: Reading) -> Reading {
+    fn publish(&mut self, mut r: Reading) -> Reading {
+        if r.status == Status::Ok {
+            if let (Some(meter), Some(io)) = (self.power.as_mut(), self.io.as_mut()) {
+                r.cpu_w = meter.sample(io, Instant::now());
+            }
+        }
         if r.status == Status::Error && self.io.is_some() {
             self.io = None;
             self.last_try = Some(Instant::now());

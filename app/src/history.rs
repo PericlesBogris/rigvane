@@ -18,9 +18,12 @@ pub enum Series {
     CpuTemp,
     GpuTemp,
     Ping,
+    CpuPower,
+    /// Frame rate of the game in front.
+    Fps,
 }
 
-pub const N: usize = 8;
+pub const N: usize = 10;
 
 /// One reading of every series; `None` where there was nothing to read.
 pub type Values = [Option<f32>; N];
@@ -93,6 +96,8 @@ impl History {
                     Some(46.0 + busy * 22.0),
                     Some(41.0 + w(400.0, 2.5) * 24.0),
                     Some(14.0 + w(21.0, 0.0) * 5.0 + if w(700.0, 4.0) > 0.97 { 60.0 } else { 0.0 }),
+                    Some(18.0 + busy * 70.0),
+                    (w(1800.0, 0.5) > 0.6).then(|| 120.0 + w(17.0, 0.0) * 25.0),
                 ],
             );
             t += BUCKET_S;

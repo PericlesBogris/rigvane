@@ -75,6 +75,10 @@ pub fn settings(d: Demo) -> Settings {
         alert_temps: false,
         alert_ping: false,
         check_updates: false,
+        speed_tests: vec![
+            crate::speedtest::Result { at: 1_796_400_000, down: 61.2e6, up: 11.8e6, ping_ms: 14.0 },
+            crate::speedtest::Result { at: 1_796_486_400, down: 58.9e6, up: 12.1e6, ping_ms: 13.0 },
+        ],
         ..Settings::default()
     }
 }

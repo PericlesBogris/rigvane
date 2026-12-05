@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use vitalpane_proto::{Fps, NetUse};
+
 #[derive(Clone, Default, Debug)]
 pub struct GpuSnap {
     pub name: String,
@@ -53,6 +55,8 @@ pub struct Top {
     pub ram: Vec<(String, u64)>,
     /// Program name and percent of the GPU.
     pub gpu: Vec<(String, f32)>,
+    /// Program name, download and upload in bytes per second (from VitalPane Sensor).
+    pub net: Vec<(String, f32, f32)>,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -61,6 +65,8 @@ pub struct SysSnap {
     pub cpu_usage: f32,
     pub cpu_temp: Option<f32>,
     pub cpu_temp_source: &'static str,
+    /// Package power in watts (from VitalPane Sensor).
+    pub cpu_power: Option<f32>,
     pub ram_used: u64,
     pub ram_total: u64,
     pub gpu: Option<GpuSnap>,
@@ -70,7 +76,19 @@ pub struct SysSnap {
     pub disk_write: f64,
     pub battery: Option<Battery>,
     pub top: Option<Top>,
+    /// The full-screen program in front, while it draws frames.
+    pub game: Option<Game>,
+    /// VitalPane Sensor is sending readings.
+    pub sensor_live: bool,
     pub ready: bool,
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Game {
+    pub name: String,
+    pub fps: f32,
+    /// "1% low": the frame rate of the slowest 1% of frames.
+    pub low: f32,
 }
 
 pub type Shared = Arc<Mutex<SysSnap>>;
@@ -122,6 +140,30 @@ pub fn top_gpu(pids: &[(u32, f32)], names: &HashMap<u32, String>, n: usize) -> V
     }
     let mut v: Vec<(String, f32)> = by.into_iter().map(|(k, p)| (k, p.min(100.0))).collect();
     v.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(n);
+    v
+}
+
+/// Frames per second below this are not a game (a blinking cursor, a clock).
+const GAME_MIN_FPS: f32 = 5.0;
+
+/// (fps, 1% low) of the program in front, when it is full screen and drawing.
+pub fn game_for(fps: &[Fps], front: Option<u32>) -> Option<(f32, f32)> {
+    let pid = front?;
+    fps.iter().find(|f| f.pid == pid && f.fps >= GAME_MIN_FPS).map(|f| (f.fps, f.low))
+}
+
+/// Download and upload per program name, busiest first.
+pub fn top_net(use_: &[NetUse], names: &HashMap<u32, String>, n: usize) -> Vec<(String, f32, f32)> {
+    let mut by: HashMap<String, (f32, f32)> = HashMap::new();
+    for u in use_ {
+        let name = names.get(&u.pid).cloned().unwrap_or_else(|| format!("PID {}", u.pid));
+        let e = by.entry(name).or_default();
+        e.0 += u.down;
+        e.1 += u.up;
+    }
+    let mut v: Vec<(String, f32, f32)> = by.into_iter().map(|(k, (d, u))| (k, d, u)).collect();
+    v.sort_by(|a, b| (b.1 + b.2).total_cmp(&(a.1 + a.2)).then_with(|| a.0.cmp(&b.0)));
     v.truncate(n);
     v
 }
@@ -285,6 +327,23 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
         }
         n += 1;
 
+        // Power, frame rates and network use come with a fresh reading.
+        let fresh: Option<vitalpane_proto::Reading> = sensor
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().filter(|(_, at)| at.elapsed() < vitalpane_proto::STALE_AFTER).map(|(r, _)| r.clone()));
+        let cpu_power = fresh.as_ref().and_then(|r| r.cpu_w);
+        let game = fresh.as_ref().and_then(|r| {
+            let pid = crate::platform::full_screen_app()?;
+            let (fps, low) = game_for(&r.fps, Some(pid))?;
+            let p = sysinfo::Pid::from_u32(pid);
+            if sys.process(p).is_none() {
+                sys.refresh_processes(ProcessesToUpdate::Some(&[p]), true);
+            }
+            let name = sys.process(p).map(|p| clean_name(&p.name().to_string_lossy())).unwrap_or_default();
+            Some(Game { name, fps, low })
+        });
+
         let gpu_snap = gpu.as_mut().and_then(|g| g.sample(procs_on));
         let top = procs_on.then(|| {
             refresh_procs(&mut sys);
@@ -303,6 +362,7 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
                 cpu: top_cpu(&list, TOP_N),
                 ram: top_ram(&list, TOP_N),
                 gpu: top_gpu(&gpu.as_ref().map(|g| g.top(TOP_N * 3)).unwrap_or_default(), &names, TOP_N),
+                net: top_net(fresh.as_ref().map(|r| r.net.as_slice()).unwrap_or_default(), &names, TOP_N),
             }
         });
 
@@ -311,6 +371,7 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
             cpu_usage: sys.global_cpu_usage(),
             cpu_temp,
             cpu_temp_source,
+            cpu_power,
             ram_used: sys.used_memory(),
             ram_total: sys.total_memory(),
             gpu: gpu_snap,
@@ -319,6 +380,8 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
             disk_write,
             battery: battery(),
             top,
+            game,
+            sensor_live: fresh.is_some(),
             ready: true,
         };
         *out.lock().unwrap() = snap;
@@ -465,6 +528,32 @@ mod tests {
     fn top_gpu_uses_names_and_falls_back_to_the_pid() {
         let names: HashMap<u32, String> = [(1, "game".to_string()), (2, "game".to_string())].into();
         assert_eq!(top_gpu(&[(1, 30.0), (2, 5.0), (9, 10.0)], &names, 5), vec![("game".to_string(), 35.0), ("PID 9".to_string(), 10.0)]);
+    }
+    #[test]
+    fn the_game_is_the_full_screen_program_in_front_that_draws_frames() {
+        let fps = [Fps { pid: 7, fps: 144.0, low: 90.0 }, Fps { pid: 8, fps: 60.0, low: 58.0 }];
+        assert_eq!(game_for(&fps, Some(8)), Some((60.0, 58.0)));
+        // the program in front draws nothing (a paused game, a desktop app): no game row
+        assert_eq!(game_for(&fps, Some(9)), None);
+        // nothing full screen in front
+        assert_eq!(game_for(&fps, None), None);
+        // a frame or two (a cursor blink) is not a game
+        assert_eq!(game_for(&[Fps { pid: 8, fps: 0.5, low: 0.5 }], Some(8)), None);
+    }
+    #[test]
+    fn network_use_is_summed_per_program_name() {
+        let names: HashMap<u32, String> = [(1, "chrome".to_string()), (2, "chrome".to_string()), (3, "steam".to_string())].into();
+        let use_ = [
+            NetUse { pid: 1, down: 1000.0, up: 10.0 },
+            NetUse { pid: 3, down: 5000.0, up: 0.0 },
+            NetUse { pid: 2, down: 3000.0, up: 20.0 },
+            NetUse { pid: 99, down: 50.0, up: 0.0 },
+        ];
+        assert_eq!(
+            top_net(&use_, &names, 3),
+            vec![("steam".to_string(), 5000.0, 0.0), ("chrome".to_string(), 4000.0, 30.0), ("PID 99".to_string(), 50.0, 0.0)]
+        );
+        assert_eq!(top_net(&use_, &names, 1).len(), 1);
     }
     #[test]
     fn battery_none_on_a_desktop() {

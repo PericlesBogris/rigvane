@@ -235,15 +235,17 @@ pub enum Metric {
     Disk,
     Battery,
     Servers,
+    /// Frame rate of the full-screen game in front.
+    Game,
 }
 
 impl Metric {
     /// Built-in order of the one-line and row styles.
-    pub const LINE: [Metric; 9] =
-        [Metric::Net, Metric::Ping, Metric::Cpu, Metric::Gpu, Metric::Ram, Metric::Vram, Metric::Disk, Metric::Battery, Metric::Servers];
+    pub const LINE: [Metric; 10] =
+        [Metric::Net, Metric::Ping, Metric::Cpu, Metric::Gpu, Metric::Ram, Metric::Vram, Metric::Disk, Metric::Battery, Metric::Servers, Metric::Game];
     /// Built-in order of the Card style (ping sits with the tiles, after the hardware).
-    pub const CARD: [Metric; 9] =
-        [Metric::Net, Metric::Cpu, Metric::Gpu, Metric::Ram, Metric::Vram, Metric::Disk, Metric::Battery, Metric::Ping, Metric::Servers];
+    pub const CARD: [Metric; 10] =
+        [Metric::Net, Metric::Cpu, Metric::Gpu, Metric::Ram, Metric::Vram, Metric::Disk, Metric::Battery, Metric::Ping, Metric::Servers, Metric::Game];
     /// Whether the user's order can move it: in the Card style only the tiles
     /// move (the network block and the servers have fixed places); the other
     /// styles have no VRAM.
@@ -265,6 +267,7 @@ impl Metric {
             Metric::Disk => t("Disk", "Δίσκος"),
             Metric::Battery => t("Battery", "Μπαταρία"),
             Metric::Servers => "Servers & sites",
+            Metric::Game => t("Games (FPS)", "Παιχνίδια (FPS)"),
         }
     }
 }
@@ -340,6 +343,8 @@ pub struct Settings {
     /// Drives left out of the widget, by letter ("D:").
     pub hidden_disks: Vec<String>,
     pub show_battery: bool,
+    /// Frame rate while a full-screen game is in front (needs VitalPane Sensor).
+    pub show_game: bool,
     pub always_on_top: bool,
     pub click_through: bool,
     pub autostart: bool,
@@ -369,6 +374,8 @@ pub struct Settings {
     /// When each site was last warned about an expiring certificate (unix
     /// seconds), so a restart does not repeat the day's warning.
     pub ssl_warned: std::collections::HashMap<String, i64>,
+    /// Speed test results, oldest first.
+    pub speed_tests: Vec<crate::speedtest::Result>,
     // updates
     pub check_updates: bool,
     // task manager shortcut
@@ -408,6 +415,7 @@ impl Default for Settings {
             show_disk: true,
             hidden_disks: Vec::new(),
             show_battery: true,
+            show_game: true,
             always_on_top: true,
             click_through: false,
             autostart: false,
@@ -428,6 +436,7 @@ impl Default for Settings {
             remote_ssl: true,
             remote_alerts: false,
             ssl_warned: Default::default(),
+            speed_tests: Vec::new(),
             check_updates: true,
             taskmgr_button: TaskMgrButton::Hover,
         }
@@ -583,7 +592,7 @@ mod tests {
     fn a_partial_or_repeated_order_still_lists_everything_once() {
         let s = Settings { order: vec![Metric::Ram, Metric::Ram, Metric::Net], ..Settings::default() };
         let v = s.ordered(false);
-        assert_eq!(v.len(), 9);
+        assert_eq!(v.len(), 10);
         assert_eq!(&v[..3], &[Metric::Ram, Metric::Net, Metric::Ping]);
     }
     #[test]
@@ -593,8 +602,8 @@ mod tests {
         assert_eq!(&s.order[..3], &[Metric::Net, Metric::Cpu, Metric::Ping]);
         s.move_metric(false, Metric::Net, true); // already first
         assert_eq!(s.order[0], Metric::Net);
-        s.move_metric(false, Metric::Servers, false); // already last
-        assert_eq!(s.order[8], Metric::Servers);
+        s.move_metric(false, Metric::Game, false); // already last
+        assert_eq!(s.order[9], Metric::Game);
     }
     #[test]
     fn old_settings_without_the_new_fields_still_load() {

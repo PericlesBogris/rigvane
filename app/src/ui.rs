@@ -152,6 +152,7 @@ pub enum Action {
     InstallUpdate,
     InstallSensor,
     UninstallSensor,
+    SpeedTest,
     OpenUrl(String),
 }
 
@@ -169,6 +170,7 @@ pub struct Live<'a> {
     pub autostart_error: Option<&'a str>,
     /// Outcome of the last "Send test" or "Find chat ID".
     pub remote_status: Option<Result<String, String>>,
+    pub speed: &'a crate::speedtest::State,
 }
 
 impl Live<'_> {
@@ -802,6 +804,9 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
     row(ui, t("Temperatures", "Θερμοκρασίες"), Some(t("Next to CPU and GPU. Yellow from 70°C, red from 82°C.", "Δίπλα σε CPU και GPU. Κίτρινο από 70°C, κόκκινο από 82°C.")), |ui| {
         toggle(ui, &mut s.show_temps);
     });
+    row(ui, t("Games (FPS)", "Παιχνίδια (FPS)"), Some(t("While a full-screen game is in front: frames per second and the 1% low (the slowest 1% of frames). Needs VitalPane Sensor, below.", "Όσο ένα παιχνίδι σε πλήρη οθόνη είναι μπροστά: καρέ ανά δευτερόλεπτο και το 1% low (το πιο αργό 1% των καρέ). Χρειάζεται το VitalPane Sensor, παρακάτω.")), |ui| {
+        toggle(ui, &mut s.show_game);
+    });
 
     group(ui, t("Order", "Σειρά"));
     let card = s.style == Style::Card;
@@ -887,7 +892,7 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
     row(
         ui,
         "VitalPane Sensor",
-        Some(t("A small Windows service that only reads the CPU temperature (AMD Ryzen, Intel Core) through PawnIO. The widget itself stays without administrator rights.", "Μικρή υπηρεσία των Windows που διαβάζει μόνο τη θερμοκρασία του επεξεργαστή (AMD Ryzen, Intel Core) μέσω PawnIO. Το widget μένει χωρίς δικαιώματα διαχειριστή.")),
+        Some(t("A small Windows service that reads the CPU temperature and power (AMD Ryzen, Intel Core) through PawnIO, and counts game frames and network use per program from Windows' own event log. The widget itself stays without administrator rights.", "Μικρή υπηρεσία των Windows που διαβάζει τη θερμοκρασία και την κατανάλωση του επεξεργαστή (AMD Ryzen, Intel Core) μέσω PawnIO και μετράει τα καρέ των παιχνιδιών και τη χρήση δικτύου ανά πρόγραμμα από το αρχείο συμβάντων των ίδιων των Windows. Το widget μένει χωρίς δικαιώματα διαχειριστή.")),
         |ui| pill(ui, &status, col),
     );
     ui.add_space(6.0);
@@ -1039,6 +1044,75 @@ fn page_network(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
             ui.label(RichText::new(t("Host not found.", "Δεν βρέθηκε ο host.")).font(regular(11.5)).color(BAD));
         }
     });
+    speed_test(ui, s, live, action);
+}
+
+/// Run a speed test and see the last results.
+fn speed_test(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
+    use crate::speedtest::Phase;
+    group(ui, t("Speed test", "Τεστ ταχύτητας"));
+    let rate = |v: f64| {
+        let (n, u) = crate::net::fmt_rate(v, s.units);
+        format!("{n} {u}")
+    };
+    let st = live.speed;
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let stat = |ui: &mut Ui, label: &str, value: String, col: Color32| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(RichText::new(label).font(regular(11.0)).color(SUB));
+                    ui.label(RichText::new(value).font(semibold(22.0)).color(col));
+                });
+                ui.add_space(30.0);
+            };
+            let last = s.speed_tests.last();
+            stat(ui, "Download", last.map(|r| rate(r.down)).unwrap_or_else(|| "—".into()), TEXT);
+            stat(ui, "Upload", last.map(|r| rate(r.up)).unwrap_or_else(|| "—".into()), TEXT);
+            stat(ui, "Ping", last.map(|r| format!("{:.0} ms", r.ping_ms)).unwrap_or_else(|| "—".into()), TEXT);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_enabled_ui(!st.running(), |ui| {
+                    if icon_button(ui, ic::SYNC, t("Run speed test", "Εκτέλεση τεστ"), true).clicked() {
+                        *action = Action::SpeedTest;
+                    }
+                });
+            });
+        });
+        if st.running() {
+            let doing = match st.phase {
+                Phase::Ping => t("Measuring ping…", "Μέτρηση ping…").to_string(),
+                Phase::Download => format!("Download… {}", rate(st.live)),
+                _ => format!("Upload… {}", rate(st.live)),
+            };
+            ui.add(egui::ProgressBar::new(st.progress).text(doing));
+        }
+        if let Phase::Failed(e) = &st.phase {
+            ui.label(RichText::new(e).font(regular(11.5)).color(BAD));
+        }
+        if let Some(r) = s.speed_tests.last() {
+            ui.label(RichText::new(crate::platform::local_time(r.at)).font(regular(11.0)).color(SUB));
+        }
+    });
+    if s.speed_tests.len() > 1 {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(t("Earlier results", "Προηγούμενα αποτελέσματα")).font(semibold(12.0)).color(TEXT));
+            egui::Grid::new("speed-tests").num_columns(4).spacing(vec2(24.0, 4.0)).show(ui, |ui| {
+                for r in s.speed_tests.iter().rev().skip(1).take(10) {
+                    ui.label(RichText::new(crate::platform::local_time(r.at)).font(regular(11.5)).color(SUB));
+                    ui.label(RichText::new(format!("↓ {}", rate(r.down))).font(regular(11.5)).color(TEXT));
+                    ui.label(RichText::new(format!("↑ {}", rate(r.up))).font(regular(11.5)).color(TEXT));
+                    ui.label(RichText::new(format!("{:.0} ms", r.ping_ms)).font(regular(11.5)).color(SUB));
+                    ui.end_row();
+                }
+            });
+            if ui.button(t("Clear results", "Διαγραφή αποτελεσμάτων")).clicked() {
+                s.speed_tests.clear();
+            }
+        });
+    }
+    note(ui, ic::INFO, SUB, t("Uses Cloudflare's speed test servers and runs only when you start it. It downloads up to 50 MB and uploads up to 20 MB; less on a slower connection.", "Χρησιμοποιεί τους servers τεστ ταχύτητας της Cloudflare και τρέχει μόνο όταν το ξεκινάς. Κατεβάζει έως 50 MB και ανεβάζει έως 20 MB· λιγότερα σε πιο αργή σύνδεση."));
 }
 
 /// Last-day uptime, average reply time, certificate days and a small graph of recent checks.
@@ -1445,6 +1519,10 @@ fn page_history(ui: &mut Ui, s: &Settings, live: &Live) {
     chart(ui, live, range, t("Temperatures", "Θερμοκρασίες"), &[Line { series: Series::CpuTemp, label: "CPU", color: ACCENT }, Line { series: Series::GpuTemp, label: "GPU", color: second }], &|_| 100.0, &deg);
     chart(ui, live, range, "RAM", &[Line { series: Series::Ram, label: "RAM", color: GOOD }], &|_| 100.0, &pct);
     chart(ui, live, range, "Ping", &[Line { series: Series::Ping, label: live.ping.target.as_str(), color: WARN }], &history::nice_ceiling, &|v| format!("{v:.0} ms"));
+    chart(ui, live, range, t("CPU power", "Κατανάλωση CPU"), &[Line { series: Series::CpuPower, label: "CPU", color: ACCENT }], &history::nice_ceiling, &|v| format!("{v:.0} W"));
+    if live.history.columns(Series::Fps, live.now, range, 64).iter().any(Option::is_some) {
+        chart(ui, live, range, t("Game frame rate", "Καρέ παιχνιδιού"), &[Line { series: Series::Fps, label: "FPS", color: GOOD }], &history::nice_ceiling, &|v| format!("{v:.0} fps"));
+    }
     note(ui, ic::INFO, SUB, t("The history is kept in memory since VitalPane started, for up to 24 hours. Nothing is written to disk.", "Το ιστορικό κρατιέται στη μνήμη από τότε που ξεκίνησε το VitalPane, έως 24 ώρες. Τίποτα δεν γράφεται στον δίσκο."));
 }
 
