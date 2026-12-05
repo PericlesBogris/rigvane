@@ -26,6 +26,12 @@ const UP_MAX: u64 = 20_000_000;
 /// A phase keeps going (within its byte limit) until it has run this long,
 /// so a fast connection is still measured over more than an instant.
 const MIN_SECS: f64 = 4.0;
+/// No data for this long means the server stopped answering.
+const STALL: Duration = Duration::from_secs(4);
+/// Stalls each phase tries again after.
+const STALL_TRIES: usize = 3;
+/// When stalls end a phase early, it still counts if it measured this long.
+const ENOUGH_SECS: f64 = 1.0;
 /// Results kept.
 pub const KEEP: usize = 50;
 
@@ -98,6 +104,17 @@ pub fn ping_of(mut ms: Vec<f32>) -> Option<f32> {
     Some(ms[ms.len() / 2])
 }
 
+/// Milliseconds the test server says it spent on a request, from its
+/// Server-Timing headers. Taken off each round trip, as Cloudflare's own test
+/// does, so the ping is the network's alone.
+pub fn server_ms<'a>(values: impl Iterator<Item = &'a str>) -> f32 {
+    values
+        .flat_map(|v| v.split([',', ';']))
+        .filter_map(|p| p.trim().strip_prefix("dur=")?.parse::<f32>().ok())
+        .filter(|d| d.is_finite() && *d >= 0.0)
+        .sum()
+}
+
 /// Size of the next request: about `REQUEST_SECS` at the speed so far.
 pub fn next_chunk(done: u64, secs: f64, cap: u64) -> u64 {
     ((speed(done, secs) * REQUEST_SECS) as u64).clamp(MIN_CHUNK, cap)
@@ -108,9 +125,71 @@ pub fn another(done: u64, chunk: u64, max: u64, secs: f64) -> bool {
     secs < MIN_SECS && done + chunk <= max
 }
 
+/// Whether a request ended because the server stopped answering.
+pub fn stalled(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Timeout(_) => true,
+        ureq::Error::Io(e) => e.kind() == std::io::ErrorKind::TimedOut,
+        _ => false,
+    }
+}
+
+/// The same for reading a response body.
+pub fn read_stalled(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::TimedOut || e.get_ref().and_then(|x| x.downcast_ref::<ureq::Error>()).is_some_and(stalled)
+}
+
+/// What is left of a test's stall budget, and the time lost to stalls (left
+/// out of the measured speed).
+pub struct Stalls {
+    left: usize,
+    lost: Duration,
+}
+
+impl Stalls {
+    pub fn new(left: usize) -> Self {
+        Stalls { left, lost: Duration::ZERO }
+    }
+
+    /// Run a request, again after a stall while the budget lasts. Any other
+    /// error, such as the server turning the test down, ends it at once.
+    pub fn retry<T>(&mut self, mut f: impl FnMut() -> std::result::Result<T, ureq::Error>) -> std::result::Result<T, ureq::Error> {
+        loop {
+            let start = Instant::now();
+            match f() {
+                Err(e) if stalled(&e) && self.absorb(start) => continue,
+                r => return r,
+            }
+        }
+    }
+
+    /// Count a stall that began at `since`; false when the budget is spent.
+    pub fn absorb(&mut self, since: Instant) -> bool {
+        self.lost += since.elapsed();
+        if self.left == 0 {
+            return false;
+        }
+        self.left -= 1;
+        true
+    }
+
+    /// Seconds since `start` spent moving data.
+    fn active(&self, start: Instant) -> f64 {
+        start.elapsed().saturating_sub(self.lost).as_secs_f64()
+    }
+}
+
+/// Whether a phase that stalls cannot finish measured enough to report.
+pub fn enough(bytes: u64, secs: f64) -> bool {
+    bytes >= MIN_CHUNK && secs >= ENOUGH_SECS
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
+        .timeout_connect(Some(STALL))
+        .timeout_per_read(Some(STALL))
+        .timeout_per_write(Some(STALL))
         .user_agent(concat!("VitalPane/", env!("CARGO_PKG_VERSION")))
         .tls_config(crate::update::tls_config())
         .build()
@@ -123,14 +202,24 @@ fn set(shared: &Shared, f: impl FnOnce(&mut State)) {
     }
 }
 
+/// The server refused, or kept stalling past the retries: both happen after
+/// several tests in a short time.
+fn busy() -> String {
+    t("The test server turned the test down, usually after several tests in a short time. Try again in a few minutes.", "Ο server του τεστ το απέρριψε, συνήθως μετά από πολλά τεστ σε λίγο χρόνο. Ξαναδοκίμασε σε λίγα λεπτά.").into()
+}
+
 fn net_err(e: ureq::Error) -> String {
     match e {
-        ureq::Error::StatusCode(403 | 429) => t("The test server turned the test down, usually after several tests in a short time. Try again in a few minutes.", "Ο server του τεστ το απέρριψε, συνήθως μετά από πολλά τεστ σε λίγο χρόνο. Ξαναδοκίμασε σε λίγα λεπτά.").into(),
+        ureq::Error::StatusCode(403 | 429) => busy(),
+        e if stalled(&e) => busy(),
         e => format!("{}: {e}", t("No connection to the test server", "Δεν υπάρχει σύνδεση με τον server του τεστ")),
     }
 }
 
 fn read_err(e: std::io::Error) -> String {
+    if read_stalled(&e) {
+        return busy();
+    }
     format!("{}: {e}", t("No connection to the test server", "Δεν υπάρχει σύνδεση με τον server του τεστ"))
 }
 
@@ -138,56 +227,89 @@ fn run(shared: &Shared) -> std::result::Result<Result, String> {
     let agent = agent();
 
     set(shared, |s| *s = State { phase: Phase::Ping, ..Default::default() });
+    let mut stalls = Stalls::new(STALL_TRIES);
     let mut rtts = Vec::new();
     for i in 0..PINGS {
-        let start = Instant::now();
-        let mut resp = agent.get(&format!("{DOWN_URL}0")).call().map_err(net_err)?;
-        let _ = resp.body_mut().read_to_vec();
-        rtts.push(start.elapsed().as_secs_f32() * 1000.0);
+        let rtt = stalls
+            .retry(|| {
+                let start = Instant::now();
+                let mut resp = agent.get(&format!("{DOWN_URL}0")).call()?;
+                resp.body_mut().read_to_vec()?;
+                let ms = start.elapsed().as_secs_f32() * 1000.0;
+                let server = server_ms(resp.headers().get_all("server-timing").iter().filter_map(|v| v.to_str().ok()));
+                Ok(if server < ms { ms - server } else { ms })
+            });
+        let rtt = match rtt {
+            Ok(ms) => ms,
+            // a couple of round trips are enough for a ping
+            Err(e) if stalled(&e) && rtts.len() >= 2 => break,
+            Err(e) => return Err(net_err(e)),
+        };
+        rtts.push(rtt);
         set(shared, |s| s.progress = (i + 1) as f32 / PINGS as f32);
     }
     let ping_ms = ping_of(rtts).unwrap_or_default();
 
     set(shared, |s| *s = State { phase: Phase::Download, ..Default::default() });
+    let mut stalls = Stalls::new(STALL_TRIES);
     let start = Instant::now();
+    let active = |stalls: &Stalls| stalls.active(start);
     let mut got: u64 = 0;
     let mut buf = vec![0u8; 64 * 1024];
     let mut chunk = FIRST_CHUNK;
-    loop {
-        let mut resp = agent.get(&format!("{DOWN_URL}{chunk}")).call().map_err(net_err)?;
+    'phase: loop {
+        let mut resp = match stalls.retry(|| agent.get(&format!("{DOWN_URL}{chunk}")).call()) {
+            Ok(r) => r,
+            Err(e) if stalled(&e) && enough(got, active(&stalls)) => break,
+            Err(e) => return Err(net_err(e)),
+        };
         let mut body = resp.body_mut().with_config().limit(chunk + 1024).reader();
+        let mut last = Instant::now();
         loop {
-            let n = body.read(&mut buf).map_err(read_err)?;
+            let n = match body.read(&mut buf) {
+                Ok(n) => n,
+                // keep what arrived and ask again
+                Err(e) if read_stalled(&e) && stalls.absorb(last) => break,
+                Err(e) if read_stalled(&e) && enough(got, active(&stalls)) => break 'phase,
+                Err(e) => return Err(read_err(e)),
+            };
             if n == 0 {
                 break;
             }
+            last = Instant::now();
             got += n as u64;
-            let secs = start.elapsed().as_secs_f64();
+            let secs = active(&stalls);
             set(shared, |s| {
                 s.live = speed(got, secs);
                 s.progress = (secs / MIN_SECS).max(got as f64 / DOWN_MAX as f64).min(1.0) as f32;
             });
         }
-        let secs = start.elapsed().as_secs_f64();
+        let secs = active(&stalls);
         chunk = next_chunk(got, secs, DOWN_CHUNK_MAX);
         if !another(got, chunk, DOWN_MAX, secs) {
             break;
         }
     }
-    let down = speed(got, start.elapsed().as_secs_f64());
+    let down = speed(got, active(&stalls));
 
     set(shared, |s| *s = State { phase: Phase::Upload, ..Default::default() });
     let zeros = vec![0u8; UP_CHUNK_MAX as usize];
+    let mut stalls = Stalls::new(STALL_TRIES);
     let start = Instant::now();
+    let active = |stalls: &Stalls| stalls.active(start);
     let mut sent: u64 = 0;
     let mut chunk = FIRST_CHUNK;
     loop {
-        let resp = agent.post(UP_URL).content_type("application/octet-stream").send(&zeros[..chunk as usize]).map_err(net_err)?;
+        let resp = match stalls.retry(|| agent.post(UP_URL).content_type("application/octet-stream").send(&zeros[..chunk as usize])) {
+            Ok(r) => r,
+            Err(e) if stalled(&e) && enough(sent, active(&stalls)) => break,
+            Err(e) => return Err(net_err(e)),
+        };
         if resp.status().as_u16() >= 400 {
             return Err(format!("{}: HTTP {}", t("Upload", "Αποστολή"), resp.status().as_u16()));
         }
         sent += chunk;
-        let secs = start.elapsed().as_secs_f64();
+        let secs = active(&stalls);
         set(shared, |s| {
             s.live = speed(sent, secs);
             s.progress = (secs / MIN_SECS).max(sent as f64 / UP_MAX as f64).min(1.0) as f32;
@@ -197,7 +319,7 @@ fn run(shared: &Shared) -> std::result::Result<Result, String> {
             break;
         }
     }
-    let up = speed(sent, start.elapsed().as_secs_f64());
+    let up = speed(sent, active(&stalls));
 
     Ok(Result { at: crate::ssl::now_unix(), down, up, ping_ms })
 }
@@ -264,6 +386,79 @@ mod tests {
         assert_eq!(next_chunk(100_000, 4.0, DOWN_CHUNK_MAX), MIN_CHUNK);
         // very fast: never above the cap
         assert_eq!(next_chunk(2_000_000, 0.01, DOWN_CHUNK_MAX), DOWN_CHUNK_MAX);
+    }
+    fn timeout() -> ureq::Error {
+        ureq::Error::Timeout(ureq::Timeout::PerRead)
+    }
+    #[test]
+    fn a_stalled_request_is_tried_again_within_the_budget() {
+        let mut stalls = Stalls::new(2);
+        let mut calls = 0;
+        let r = stalls.retry(|| {
+            calls += 1;
+            if calls == 1 { Err(timeout()) } else { Ok(5) }
+        });
+        assert_eq!((r.ok(), calls, stalls.left), (Some(5), 2, 1));
+    }
+    #[test]
+    fn a_refusal_is_not_tried_again() {
+        let mut stalls = Stalls::new(2);
+        let mut calls = 0;
+        let r: std::result::Result<(), _> = stalls.retry(|| {
+            calls += 1;
+            Err(ureq::Error::StatusCode(403))
+        });
+        assert!(matches!(r, Err(ureq::Error::StatusCode(403))));
+        assert_eq!((calls, stalls.left), (1, 2));
+    }
+    #[test]
+    fn stalls_past_the_budget_give_up() {
+        let mut stalls = Stalls::new(2);
+        let mut calls = 0;
+        let r: std::result::Result<(), _> = stalls.retry(|| {
+            calls += 1;
+            Err(timeout())
+        });
+        assert!(matches!(r, Err(ureq::Error::Timeout(_))));
+        assert_eq!((calls, stalls.left), (3, 0));
+        // and a stalled body read finds no budget left either
+        assert!(!stalls.absorb(Instant::now()));
+    }
+    #[test]
+    fn a_body_read_that_timed_out_is_a_stall() {
+        assert!(read_stalled(&std::io::Error::other(timeout())));
+        assert!(read_stalled(&std::io::ErrorKind::TimedOut.into()));
+        assert!(!read_stalled(&std::io::ErrorKind::ConnectionReset.into()));
+        assert!(!read_stalled(&std::io::Error::other(ureq::Error::StatusCode(500))));
+    }
+    #[test]
+    fn a_phase_cut_short_by_stalls_keeps_a_measurement_of_a_second_or_more() {
+        assert!(enough(MIN_CHUNK, 1.0));
+        assert!(!enough(MIN_CHUNK, 0.5));
+        assert!(!enough(MIN_CHUNK - 1, 3.0));
+    }
+    #[test]
+    fn time_lost_to_stalls_is_left_out_of_the_speed() {
+        let mut stalls = Stalls::new(1);
+        let since = Instant::now() - Duration::from_secs(4);
+        assert!(stalls.absorb(since));
+        assert!(stalls.lost >= Duration::from_secs(4));
+        assert_eq!(stalls.left, 0);
+    }
+    #[test]
+    fn the_servers_own_time_is_read_from_its_timing_header() {
+        let h = ["cfSpeedEdge;dur=4, cfSpeedWorker;dur=105", "cfL4;desc=\"?proto=TCP&rtt=8689&min_rtt=7842\""];
+        assert_eq!(server_ms(h.into_iter()), 109.0);
+        assert_eq!(server_ms(["x;dur=2.5;desc=\"a, b\""].into_iter()), 2.5);
+        assert_eq!(server_ms(std::iter::empty()), 0.0);
+        assert_eq!(server_ms(["x;dur=abc", "y;dur=-5"].into_iter()), 0.0);
+    }
+    #[test]
+    fn a_server_that_stops_answering_is_told_like_one_that_says_no() {
+        let busy = net_err(ureq::Error::StatusCode(429));
+        assert_eq!(net_err(timeout()), busy);
+        assert_eq!(read_err(std::io::Error::other(timeout())), busy);
+        assert_ne!(net_err(ureq::Error::StatusCode(500)), busy);
     }
     #[test]
     fn speed_is_bytes_per_second() {
