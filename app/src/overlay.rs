@@ -846,13 +846,14 @@ pub fn size_str(bytes: u64) -> String {
     }
 }
 
-/// "charging", "full", "2h 05m", or nothing when Windows has no estimate yet.
+/// "charging", "plugged in", "full", "2h 05m", or nothing when Windows has no estimate yet.
 pub fn battery_detail(b: &Battery) -> String {
-    match (b.plugged, b.secs_left) {
-        (true, _) if b.pct >= 100 => t("full", "πλήρης").into(),
-        (true, _) => t("charging", "φορτίζει").into(),
-        (false, Some(secs)) => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
-        (false, None) => String::new(),
+    match (b.charging, b.plugged, b.secs_left) {
+        (true, ..) => t("charging", "φορτίζει").into(),
+        (_, true, _) if b.pct >= 100 => t("full", "πλήρης").into(),
+        (_, true, _) => t("plugged in", "στο ρεύμα").into(),
+        (_, false, Some(secs)) => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
+        (_, false, None) => String::new(),
     }
 }
 
@@ -1085,7 +1086,7 @@ mod tests {
         SysSnap {
             gpu: Some(Default::default()),
             disks: vec![crate::sys::DiskSnap { mount: "C:".into(), total: 1000 << 30, free: 250 << 30 }, crate::sys::DiskSnap { mount: "D:".into(), total: 2000 << 30, free: 1 << 30 }],
-            battery: Some(Battery { pct: 80, plugged: false, secs_left: Some(7500) }),
+            battery: Some(Battery { pct: 80, secs_left: Some(7500), ..Battery::default() }),
             ready: true,
             ..SysSnap::default()
         }
@@ -1150,10 +1151,12 @@ mod tests {
     #[test]
     fn battery_detail_texts() {
         crate::i18n::set(crate::i18n::Lang::En);
-        assert_eq!(battery_detail(&Battery { pct: 100, plugged: true, secs_left: None }), "full");
-        assert_eq!(battery_detail(&Battery { pct: 40, plugged: true, secs_left: None }), "charging");
-        assert_eq!(battery_detail(&Battery { pct: 40, plugged: false, secs_left: None }), "");
-        assert_eq!(battery_detail(&Battery { pct: 40, plugged: false, secs_left: Some(59) }), "0h 00m");
+        let b = |pct, plugged, charging, secs_left| Battery { pct, plugged, charging, secs_left };
+        assert_eq!(battery_detail(&b(100, true, false, None)), "full");
+        assert_eq!(battery_detail(&b(40, true, true, None)), "charging");
+        assert_eq!(battery_detail(&b(80, true, false, None)), "plugged in");
+        assert_eq!(battery_detail(&b(40, false, false, None)), "");
+        assert_eq!(battery_detail(&b(40, false, false, Some(59))), "0h 00m");
     }
 
     #[test]

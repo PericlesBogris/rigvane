@@ -586,6 +586,8 @@ impl eframe::App for App {
         // Resting the pointer on an item shows a small popup with details (the
         // servers, the busiest programs, the drives), gone when the pointer leaves.
         let hover = match (self.demo_hover, ctx.pointer_hover_pos()) {
+            // No popup for a hidden widget, nor while it is being dragged (it would stay behind).
+            _ if self.s.hidden || resp.dragged() => None,
             (Some(kind), _) => overlay::hover_areas(rect, &self.s, &data).into_iter().find(|(h, _)| *h == kind),
             (None, Some(p)) if !self.s.click_through => overlay::hover_at(rect, &self.s, &data, p),
             _ => None,

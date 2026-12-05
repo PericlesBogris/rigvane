@@ -38,6 +38,8 @@ impl DiskSnap {
 pub struct Battery {
     pub pct: u8,
     pub plugged: bool,
+    /// Plugged in does not mean charging: many laptops stop at a charge limit.
+    pub charging: bool,
     /// Time left on battery, when Windows has an estimate.
     pub secs_left: Option<u32>,
 }
@@ -130,8 +132,11 @@ pub fn battery_from(ac_line: u8, flag: u8, percent: u8, secs_left: u32) -> Optio
     if flag == 255 || flag & NO_BATTERY != 0 || percent > 100 {
         return None;
     }
+    const CHARGING: u8 = 8;
     let plugged = ac_line == 1;
-    Some(Battery { pct: percent, plugged, secs_left: (!plugged && secs_left != u32::MAX).then_some(secs_left) })
+    // Time left only when Windows knows the PC runs on battery (ac_line 255 = unknown).
+    let secs_left = (ac_line == 0 && secs_left != u32::MAX).then_some(secs_left);
+    Some(Battery { pct: percent, plugged, charging: flag & CHARGING != 0, secs_left })
 }
 
 #[cfg(windows)]
@@ -152,6 +157,24 @@ fn battery() -> Option<Battery> {
 /// The disk shown in the widget: the one Windows is on, else the first.
 pub fn main_disk<'a>(disks: &'a [DiskSnap], system_drive: &str) -> Option<&'a DiskSnap> {
     disks.iter().find(|d| d.mount.eq_ignore_ascii_case(system_drive)).or_else(|| disks.first())
+}
+
+/// Bytes read and written since boot, per mount point.
+pub type DiskTotals = HashMap<String, (u64, u64)>;
+
+/// Read and write speed in bytes per second between two samples. Only drives
+/// present in both count: a drive that has just appeared would otherwise add
+/// everything it did since boot to one sample.
+pub fn disk_rate(before: &DiskTotals, now: &DiskTotals, secs: f64) -> (f64, f64) {
+    let secs = secs.max(0.1);
+    let (mut r, mut w) = (0u64, 0u64);
+    for (mount, (r1, w1)) in now {
+        if let Some((r0, w0)) = before.get(mount) {
+            r += r1.saturating_sub(*r0);
+            w += w1.saturating_sub(*w0);
+        }
+    }
+    (r as f64 / secs, w as f64 / secs)
 }
 
 pub fn system_drive() -> String {
@@ -192,7 +215,7 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
     let mut gpu = crate::gpu::Gpu::new();
     let mut temps = temp::CpuTemp::new();
     let mut disks = Disks::new_with_refreshed_list().ok();
-    let mut disk_io: Option<(u64, u64, Instant)> = None;
+    let mut disk_io: Option<(DiskTotals, Instant)> = None;
     let (mut disk_read, mut disk_write) = (0.0, 0.0);
     let mut disk_snaps: Vec<DiskSnap> = Vec::new();
     let mut procs_on = false;
@@ -206,6 +229,9 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
             let want = procs.load(Ordering::Relaxed);
             if want && !procs_on {
                 refresh_procs(&mut sys); // first sample: CPU use needs two
+                if let Some(g) = gpu.as_mut() {
+                    g.baseline();
+                }
             }
             procs_on = want;
             let left = until.saturating_duration_since(Instant::now());
@@ -245,17 +271,18 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
                     free: d.available_space(),
                 })
                 .collect();
-            let (r, w) = disks.iter().fold((0u64, 0u64), |(r, w), d| {
-                let u = d.usage();
-                (r + u.total_read_bytes, w + u.total_written_bytes)
-            });
+            let totals: DiskTotals = disks
+                .iter()
+                .map(|d| {
+                    let u = d.usage();
+                    (d.mount_point().to_string_lossy().into_owned(), (u.total_read_bytes, u.total_written_bytes))
+                })
+                .collect();
             let now = Instant::now();
-            if let Some((r0, w0, at)) = disk_io {
-                let secs = now.duration_since(at).as_secs_f64().max(0.1);
-                disk_read = r.saturating_sub(r0) as f64 / secs;
-                disk_write = w.saturating_sub(w0) as f64 / secs;
+            if let Some((before, at)) = &disk_io {
+                (disk_read, disk_write) = disk_rate(before, &totals, now.duration_since(*at).as_secs_f64());
             }
-            disk_io = Some((r, w, now));
+            disk_io = Some((totals, now));
         }
         n += 1;
 
@@ -447,9 +474,24 @@ mod tests {
     }
     #[test]
     fn battery_on_a_laptop() {
-        assert_eq!(battery_from(0, 0, 73, 5400), Some(Battery { pct: 73, plugged: false, secs_left: Some(5400) }));
-        assert_eq!(battery_from(0, 0, 73, u32::MAX), Some(Battery { pct: 73, plugged: false, secs_left: None }));
-        assert_eq!(battery_from(1, 8, 100, u32::MAX), Some(Battery { pct: 100, plugged: true, secs_left: None }));
+        assert_eq!(battery_from(0, 0, 73, 5400), Some(Battery { pct: 73, plugged: false, charging: false, secs_left: Some(5400) }));
+        assert_eq!(battery_from(0, 0, 73, u32::MAX), Some(Battery { pct: 73, plugged: false, charging: false, secs_left: None }));
+        assert_eq!(battery_from(1, 8, 60, u32::MAX), Some(Battery { pct: 60, plugged: true, charging: true, secs_left: None }));
+    }
+    #[test]
+    fn battery_plugged_in_but_held_at_a_charge_limit() {
+        assert_eq!(battery_from(1, 0, 80, u32::MAX), Some(Battery { pct: 80, plugged: true, charging: false, secs_left: None }));
+        // Power source unknown: no time estimate.
+        assert_eq!(battery_from(255, 0, 80, 3600).unwrap().secs_left, None);
+    }
+    #[test]
+    fn disk_rate_ignores_drives_that_just_appeared() {
+        let t = |list: &[(&str, u64, u64)]| -> DiskTotals { list.iter().map(|(m, r, w)| (m.to_string(), (*r, *w))).collect() };
+        let before = t(&[("C:", 1000, 500)]);
+        let now = t(&[("C:", 3000, 1500), ("E:", 9_000_000, 9_000_000)]);
+        assert_eq!(disk_rate(&before, &now, 2.0), (1000.0, 500.0));
+        // A counter that went backwards (drive swapped) counts as nothing.
+        assert_eq!(disk_rate(&now, &before, 1.0), (0.0, 0.0));
     }
     #[test]
     fn main_disk_is_the_system_drive() {

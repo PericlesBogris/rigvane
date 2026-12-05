@@ -10,6 +10,8 @@ use crate::sys::GpuSnap;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Adapter {
     pub name: String,
+    /// PCI vendor: 0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel.
+    pub vendor: u32,
     pub dedicated: u64,
     pub shared: u64,
     pub software: bool,
@@ -23,9 +25,13 @@ pub fn luid_key(high: i32, low: u32) -> String {
 }
 
 /// The real card with the most memory of its own (a laptop's discrete GPU
-/// rather than its integrated one).
-pub fn pick_adapter(list: &[Adapter]) -> Option<&Adapter> {
-    list.iter().filter(|a| !a.software).max_by_key(|a| (a.dedicated, a.shared))
+/// rather than its integrated one). `prefer_vendor`: the card NVML reports on,
+/// so both sources describe the same card.
+pub fn pick_adapter(list: &[Adapter], prefer_vendor: Option<u32>) -> Option<&Adapter> {
+    let real = || list.iter().filter(|a| !a.software);
+    prefer_vendor
+        .and_then(|v| real().filter(|a| a.vendor == v).max_by_key(|a| (a.dedicated, a.shared)))
+        .or_else(|| real().max_by_key(|a| (a.dedicated, a.shared)))
 }
 
 /// Cards with little memory of their own (integrated ones) live in shared memory.
@@ -38,7 +44,7 @@ fn field<'a>(name: &'a str, tag: &str) -> Option<&'a str> {
     Some(rest.split('_').next().unwrap_or(rest))
 }
 
-/// Usage per engine type ("3d", "videodecode"…) and per process, for one adapter.
+/// Usage per engine and per process, for one adapter.
 /// `rows`: counter instance name and its utilization percentage.
 fn by_engine_and_pid<'a>(rows: impl Iterator<Item = (&'a str, f32)>, key: &str) -> (HashMap<String, f32>, HashMap<u32, HashMap<String, f32>>) {
     let mut engines: HashMap<String, f32> = HashMap::new();
@@ -48,9 +54,9 @@ fn by_engine_and_pid<'a>(rows: impl Iterator<Item = (&'a str, f32)>, key: &str) 
         if !name.contains(key) {
             continue;
         }
-        // "engtype_" is the last field and may itself hold underscores.
-        let Some(i) = name.find("engtype_") else { continue };
-        let engine = name[i + 8..].to_string();
+        // One engine is "eng_3_engtype_videodecode": a card can have several of a type.
+        let Some(i) = name.find("_eng_") else { continue };
+        let engine = name[i + 1..].to_string();
         *engines.entry(engine.clone()).or_default() += pct;
         if let Some(pid) = field(&name, "pid_").and_then(|p| p.parse().ok()) {
             *pids.entry(pid).or_default().entry(engine).or_default() += pct;
@@ -143,6 +149,7 @@ mod imp {
                     let len = d.Description.iter().position(|c| *c == 0).unwrap_or(d.Description.len());
                     out.push(Adapter {
                         name: String::from_utf16_lossy(&d.Description[..len]),
+                        vendor: d.VendorId,
                         dedicated: d.DedicatedVideoMemory as u64,
                         shared: d.SharedSystemMemory as u64,
                         software: d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE != 0,
@@ -199,7 +206,7 @@ mod imp {
             }
             for i in 0..count as usize {
                 let it = &*items.add(i);
-                if it.FmtValue.CStatus != 0 || it.szName.is_null() {
+                if it.FmtValue.CStatus > 1 || it.szName.is_null() {
                     continue;
                 }
                 let mut len = 0;
@@ -214,9 +221,9 @@ mod imp {
     }
 
     impl Counters {
-        pub fn new() -> Option<Self> {
+        pub fn new(prefer_vendor: Option<u32>) -> Option<Self> {
             use windows_sys::Win32::System::Performance::{PdhAddEnglishCounterW, PdhCollectQueryData, PdhOpenQueryW};
-            let adapter = pick_adapter(&adapters())?.clone();
+            let adapter = pick_adapter(&adapters(), prefer_vendor)?.clone();
             let key = luid_key(adapter.luid_high, adapter.luid_low);
             let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
             unsafe {
@@ -281,7 +288,7 @@ mod imp {
             });
             // The counters also say which processes use the card, so they are
             // opened next to NVML too; without NVML they are the only source.
-            let counters = Counters::new();
+            let counters = Counters::new(nvml.is_some().then_some(0x10DE));
             if nvml.is_none() && counters.is_none() {
                 return None;
             }
@@ -309,6 +316,13 @@ mod imp {
                 fan: d.fan_speed(0).ok(),
             })
         }
+        /// Call when the list of programs is first asked for: usage is measured
+        /// between two samples, and next to NVML none was taken while nobody looked.
+        pub fn baseline(&mut self) {
+            if let (true, Some(c)) = (self.nvml.is_some(), &mut self.counters) {
+                c.refresh();
+            }
+        }
         /// The processes using the card most, as of the last `sample(true)`: (pid, percent).
         pub fn top(&self, n: usize) -> Vec<(u32, f32)> {
             self.counters.as_ref().map(|c| c.top(n)).unwrap_or_default()
@@ -327,6 +341,7 @@ mod imp {
         pub fn sample(&mut self, _per_process: bool) -> Option<GpuSnap> {
             None
         }
+        pub fn baseline(&mut self) {}
         pub fn top(&self, _n: usize) -> Vec<(u32, f32)> {
             Vec::new()
         }
@@ -340,7 +355,7 @@ mod tests {
     use super::*;
 
     fn adapter(name: &str, dedicated_mb: u64, software: bool) -> Adapter {
-        Adapter { name: name.into(), dedicated: dedicated_mb << 20, shared: 16 << 30, software, luid_high: 0, luid_low: 1 }
+        Adapter { name: name.into(), vendor: 0, dedicated: dedicated_mb << 20, shared: 16 << 30, software, luid_high: 0, luid_low: 1 }
     }
     const KEY: &str = "luid_0x00000000_0x0000c5a1";
     fn rows() -> Vec<(&'static str, f32)> {
@@ -367,6 +382,16 @@ mod tests {
         assert_eq!(engine_usage(r.into_iter(), KEY), 100.0);
     }
     #[test]
+    fn two_engines_of_one_type_are_not_added_up() {
+        let r = vec![
+            ("pid_1_luid_0x00000000_0x0000c5a1_phys_0_eng_3_engtype_VideoDecode", 40.0),
+            ("pid_2_luid_0x00000000_0x0000c5a1_phys_0_eng_3_engtype_VideoDecode", 10.0),
+            ("pid_1_luid_0x00000000_0x0000c5a1_phys_0_eng_4_engtype_VideoDecode", 30.0),
+        ];
+        assert_eq!(engine_usage(r.clone().into_iter(), KEY), 50.0);
+        assert_eq!(top_pids(r.into_iter(), KEY, 5), vec![(1, 40.0), (2, 10.0)]);
+    }
+    #[test]
     fn usage_is_zero_without_rows_for_the_adapter() {
         assert_eq!(engine_usage(rows().into_iter(), "luid_0x00000000_0x00000001"), 0.0);
     }
@@ -378,8 +403,16 @@ mod tests {
     #[test]
     fn picks_the_discrete_card_and_skips_software() {
         let list = [adapter("Intel(R) UHD Graphics", 128, false), adapter("AMD Radeon RX 7800 XT", 16384, false), adapter("Microsoft Basic Render Driver", 0, true)];
-        assert_eq!(pick_adapter(&list).unwrap().name, "AMD Radeon RX 7800 XT");
-        assert!(pick_adapter(&[adapter("Microsoft Basic Render Driver", 0, true)]).is_none());
+        assert_eq!(pick_adapter(&list, None).unwrap().name, "AMD Radeon RX 7800 XT");
+        assert!(pick_adapter(&[adapter("Microsoft Basic Render Driver", 0, true)], None).is_none());
+    }
+    #[test]
+    fn prefers_the_card_nvml_reports_on() {
+        let nvidia = Adapter { vendor: 0x10DE, ..adapter("NVIDIA GeForce RTX 4060", 8192, false) };
+        let list = [adapter("AMD Radeon RX 7900 XTX", 24576, false), nvidia];
+        assert_eq!(pick_adapter(&list, Some(0x10DE)).unwrap().name, "NVIDIA GeForce RTX 4060");
+        // No such card: fall back to the biggest.
+        assert_eq!(pick_adapter(&list[..1], Some(0x10DE)).unwrap().name, "AMD Radeon RX 7900 XTX");
     }
     #[test]
     fn integrated_cards_use_shared_memory() {
@@ -398,7 +431,7 @@ mod tests {
     #[ignore]
     fn counters_on_this_pc() {
         println!("{:#?}", imp::adapters());
-        let c = imp::Counters::new().expect("an adapter");
+        let c = imp::Counters::new(None).expect("an adapter");
         let mut c = c;
         for _ in 0..3 {
             std::thread::sleep(std::time::Duration::from_millis(1000));
