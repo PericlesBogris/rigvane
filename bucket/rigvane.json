@@ -1,17 +1,17 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Network speed, CPU, GPU, RAM, temperatures, FPS, ping, server status and volume for each program in a small desktop widget",
   "homepage": "https://github.com/PericlesBogris/rigvane",
   "license": "MIT",
   "notes": "Rigvane updates through Scoop: run 'scoop update rigvane'. Your settings stay in your AppData folder when you update or uninstall.",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v2.0.0/Rigvane.exe",
-      "hash": "910cb07a19d1a284f860ff68e3528743b41e3b5d0caae20a5ee982ced76968bd"
+      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v2.1.0/Rigvane.exe",
+      "hash": "18ce6cb0f527f0db64b490f159e493bb5daaa0537e96d4fe09c38a97ef3fd29d"
     },
     "arm64": {
-      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v2.0.0/Rigvane-arm64.exe#/Rigvane.exe",
-      "hash": "31d8cd22dc3dcb06e14423f22beb09f9de3d62a6cfa5cba7b3276f9ed5c0ff54"
+      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v2.1.0/Rigvane-arm64.exe#/Rigvane.exe",
+      "hash": "552117d7a8ed8c47861a9b8c09bf9ce905457104659b33ea943f99558c449c1e"
     }
   },
   "bin": "Rigvane.exe",
