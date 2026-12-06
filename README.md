@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/screenshots/hero.png" alt="Rigvane widgets on a desktop: two Card widgets with network graph, CPU, GPU, RAM, VRAM, ping and server status, and two Compact widgets. Network per app, CPU temperature and watts, FPS in games, speed test, ping and server uptime">
+<img src="assets/screenshots/hero.png" alt="Rigvane widgets on a desktop: two Card widgets with network graph, CPU, GPU, RAM, VRAM, ping and server status, and two Compact widgets. Network per app, CPU temperature and watts, FPS in games, volume per program, speed test, ping and server uptime">
 
 Network speed and which programs use it, CPU, GPU, RAM and VRAM, CPU and GPU
 temperatures and power, FPS in your games, a speed test, ping, the volume of
