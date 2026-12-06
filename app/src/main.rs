@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod audio;
 mod demo;
 mod gpu;
 mod guard;
@@ -40,10 +41,11 @@ use settings::{Anchor, Settings};
 struct Tray {
     icon: TrayIcon,
     /// In menu order, relabelled when the language changes.
-    items: [MenuItem; 6],
+    items: [MenuItem; 7],
     lang: i18n::Lang,
     settings_id: MenuId,
     history_id: MenuId,
+    mixer_id: MenuId,
     toggle_id: MenuId,
     taskmgr_id: MenuId,
     update_id: MenuId,
@@ -86,6 +88,8 @@ struct App {
     quitting: bool,
     focus_settings: bool,
     page: ui::Page,
+    /// Started the first time the volume mixer is shown.
+    mixer: Option<audio::Mixer>,
     // ping / monitors / updates / alerts
     ping_target: Arc<Mutex<String>>,
     ping: Arc<Mutex<probe::PingState>>,
@@ -139,11 +143,12 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Tray menu texts: settings, history, show/hide, Task Manager, check for update, quit.
-fn tray_texts() -> [&'static str; 6] {
+/// Tray menu texts: settings, history, mixer, show/hide, Task Manager, check for update, quit.
+fn tray_texts() -> [&'static str; 7] {
     [
         t("Settings…", "Ρυθμίσεις…"),
         t("History…", "Ιστορικό…"),
+        t("Volume mixer…", "Μίκτης έντασης…"),
         t("Show / Hide", "Εμφάνιση / Απόκρυψη"),
         t("Task Manager", "Διαχείριση εργασιών"),
         t("Check for updates", "Έλεγχος για ενημέρωση"),
@@ -153,9 +158,10 @@ fn tray_texts() -> [&'static str; 6] {
 
 fn build_tray() -> Option<Tray> {
     let menu = Menu::new();
-    let [a, h, b, tm, c, d] = tray_texts();
+    let [a, h, m, b, tm, c, d] = tray_texts();
     let settings_item = MenuItem::new(a, true, None);
     let history_item = MenuItem::new(h, true, None);
+    let mixer_item = MenuItem::new(m, true, None);
     let toggle_item = MenuItem::new(b, true, None);
     let taskmgr_item = MenuItem::new(tm, true, None);
     let update_item = MenuItem::new(c, true, None);
@@ -163,6 +169,7 @@ fn build_tray() -> Option<Tray> {
     menu.append_items(&[
         &settings_item,
         &history_item,
+        &mixer_item,
         &toggle_item,
         &taskmgr_item,
         &PredefinedMenuItem::separator(),
@@ -183,11 +190,12 @@ fn build_tray() -> Option<Tray> {
         icon: tray,
         settings_id: settings_item.id().clone(),
         history_id: history_item.id().clone(),
+        mixer_id: mixer_item.id().clone(),
         toggle_id: toggle_item.id().clone(),
         taskmgr_id: taskmgr_item.id().clone(),
         update_id: update_item.id().clone(),
         quit_id: quit_item.id().clone(),
-        items: [settings_item, history_item, toggle_item, taskmgr_item, update_item, quit_item],
+        items: [settings_item, history_item, mixer_item, toggle_item, taskmgr_item, update_item, quit_item],
         lang: i18n::lang(),
     })
 }
@@ -296,6 +304,7 @@ impl App {
             quitting: false,
             focus_settings: false,
             page: demo.and_then(|d| d.page).unwrap_or_default(),
+            mixer: demo.map(|_| audio::Mixer::demo(demo::audio())),
             s,
         }
     }
@@ -401,6 +410,10 @@ impl App {
                 self.show_settings = true;
                 self.focus_settings = true;
                 self.page = ui::Page::History;
+            } else if ev.id == tray.mixer_id {
+                self.show_settings = true;
+                self.focus_settings = true;
+                self.page = ui::Page::Sound;
             } else if ev.id == tray.toggle_id {
                 self.s.hidden = !self.s.hidden;
             } else if ev.id == tray.taskmgr_id {
@@ -805,6 +818,11 @@ impl eframe::App for App {
                 )
             };
             let speed_snap = self.speed.lock().map(|g| g.clone()).unwrap_or_default();
+            if self.page == ui::Page::Sound && self.mixer.is_none() {
+                self.mixer = Some(audio::Mixer::start());
+            }
+            // asking only while the page is open lets the mixer's thread rest otherwise
+            let audio_view = self.mixer.as_ref().filter(|_| self.page == ui::Page::Sound).map(|m| m.view());
             let live = ui::Live {
                 history: &self.history,
                 now: self.history_t0 + self.started.elapsed().as_secs_f64(),
@@ -818,6 +836,7 @@ impl eframe::App for App {
                 autostart_error: self.autostart_error.as_deref(),
                 remote_status: self.remote_status.lock().ok().and_then(|g| g.clone()),
                 speed: &speed_snap,
+                audio: audio_view.as_ref(),
             };
             let mut page = self.page;
             let mut close = false;
@@ -885,6 +904,11 @@ impl eframe::App for App {
                     sensor_install::launch_elevated("--self-uninstall", false, self.sensor_op.clone());
                 }
                 ui::Action::OpenUrl(u) => platform::open_url(&u),
+                ui::Action::Audio(cmd) => {
+                    if let Some(m) = &self.mixer {
+                        m.send(cmd);
+                    }
+                }
                 ui::Action::SpeedTest => {
                     speedtest::start(&self.speed);
                 }

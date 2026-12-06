@@ -3477,6 +3477,7 @@ dependencies = [
  "tray-icon",
  "ureq",
  "vitalpane-proto",
+ "windows",
  "windows-sys 0.61.2",
  "winreg",
  "winresource",

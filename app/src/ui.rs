@@ -63,6 +63,8 @@ mod ic {
     pub const MINIMIZE: &str = "\u{E921}";
     pub const OPEN: &str = "\u{E8A7}";
     pub const DOWNLOAD: &str = "\u{E896}";
+    pub const VOLUME: &str = "\u{E767}";
+    pub const MUTE: &str = "\u{E74F}";
 }
 
 // ------------------------------------------------------------------ public API
@@ -77,12 +79,13 @@ pub enum Page {
     Servers,
     Alerts,
     History,
+    Sound,
     Shortcuts,
     Updates,
 }
 
 impl Page {
-    const ALL: [Page; 9] = [
+    const ALL: [Page; 10] = [
         Page::Appearance,
         Page::Position,
         Page::Metrics,
@@ -90,12 +93,13 @@ impl Page {
         Page::Servers,
         Page::Alerts,
         Page::History,
+        Page::Sound,
         Page::Shortcuts,
         Page::Updates,
     ];
     /// A page by its name on the command line (demo mode), any case.
     pub fn from_name(name: &str) -> Option<Page> {
-        let names = ["appearance", "position", "metrics", "network", "servers", "alerts", "history", "shortcuts", "updates"];
+        let names = ["appearance", "position", "metrics", "network", "servers", "alerts", "history", "sound", "shortcuts", "updates"];
         names.iter().position(|n| n.eq_ignore_ascii_case(name)).map(|i| Page::ALL[i])
     }
     fn title(self) -> &'static str {
@@ -107,6 +111,7 @@ impl Page {
             Page::Servers => "Servers & sites",
             Page::Alerts => t("Alerts", "Ειδοποιήσεις"),
             Page::History => t("History", "Ιστορικό"),
+            Page::Sound => t("Volume mixer", "Μίκτης έντασης"),
             Page::Shortcuts => t("Tray & shortcuts", "Tray & συντομεύσεις"),
             Page::Updates => t("Updates", "Ενημερώσεις"),
         }
@@ -120,6 +125,7 @@ impl Page {
             Page::Servers => t("Checks that your sites and servers are online.", "Έλεγχος ότι τα sites και οι servers σου είναι online."),
             Page::Alerts => t("Windows notifications for temperatures and connection.", "Ειδοποιήσεις των Windows για θερμοκρασίες και σύνδεση."),
             Page::History => t("How your PC and connection did over the last minutes or hours.", "Πώς τα πήγαν το PC και η σύνδεσή σου τα τελευταία λεπτά ή ώρες."),
+            Page::Sound => t("Volume for each program that plays sound.", "Ένταση για κάθε πρόγραμμα που παίζει ήχο."),
             Page::Shortcuts => t("Keys, tray, Task Manager and startup.", "Πλήκτρα, tray, Task Manager και εκκίνηση."),
             Page::Updates => t("Version and automatic updates from GitHub.", "Έκδοση και αυτόματες ενημερώσεις από το GitHub."),
         }
@@ -133,6 +139,7 @@ impl Page {
             Page::Servers => ic::GLOBE,
             Page::Alerts => ic::BELL,
             Page::History => ic::HISTORY,
+            Page::Sound => ic::VOLUME,
             Page::Shortcuts => ic::KEYBOARD,
             Page::Updates => ic::SYNC,
         }
@@ -154,6 +161,7 @@ pub enum Action {
     UninstallSensor,
     SpeedTest,
     OpenUrl(String),
+    Audio(crate::audio::Cmd),
 }
 
 pub struct Live<'a> {
@@ -171,6 +179,8 @@ pub struct Live<'a> {
     /// Outcome of the last "Send test" or "Find chat ID".
     pub remote_status: Option<Result<String, String>>,
     pub speed: &'a crate::speedtest::State,
+    /// The volume mixer's last reading; none until the mixer has started.
+    pub audio: Option<&'a crate::audio::View>,
 }
 
 impl Live<'_> {
@@ -1526,6 +1536,87 @@ fn page_history(ui: &mut Ui, s: &Settings, live: &Live) {
     note(ui, ic::INFO, SUB, t("The history is kept in memory since VitalPane started, for up to 24 hours. Nothing is written to disk.", "Το ιστορικό κρατιέται στη μνήμη από τότε που ξεκίνησε το VitalPane, έως 24 ώρες. Τίποτα δεν γράφεται στον δίσκο."));
 }
 
+fn page_sound(ui: &mut Ui, live: &Live, action: &mut Action) {
+    use crate::audio::{Cmd, SYSTEM};
+    // the level meters move
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+    let Some(v) = live.audio.filter(|v| v.ready) else {
+        note(ui, ic::INFO, SUB, t("Reading the sound settings…", "Διαβάζονται οι ρυθμίσεις ήχου…"));
+        return;
+    };
+    if v.no_device {
+        note(ui, ic::WARNING, WARN, t("No sound output device was found.", "Δεν βρέθηκε συσκευή εξόδου ήχου."));
+        return;
+    }
+    group(ui, t("Output device", "Συσκευή εξόδου"));
+    let device = if v.device.is_empty() { t("Speakers", "Ηχεία") } else { v.device.as_str() };
+    let (vol, mute) = mixer_row(ui, "vp-mix-master", device, v.master, v.master_muted, v.master_peak);
+    if let Some(x) = vol {
+        *action = Action::Audio(Cmd::Master(x));
+    }
+    if mute {
+        *action = Action::Audio(Cmd::MasterMute(!v.master_muted));
+    }
+    group(ui, t("Programs", "Προγράμματα"));
+    if v.programs.is_empty() {
+        note(ui, ic::INFO, SUB, t("No program is using the speakers right now.", "Κανένα πρόγραμμα δεν χρησιμοποιεί τα ηχεία αυτή τη στιγμή."));
+    }
+    for p in &v.programs {
+        let name = if p.key == SYSTEM { t("System sounds", "Ήχοι συστήματος") } else { p.name.as_str() };
+        let (vol, mute) = mixer_row(ui, &p.key, name, p.volume, p.muted, p.peak);
+        if let Some(x) = vol {
+            *action = Action::Audio(Cmd::Volume(p.key.clone(), x));
+        }
+        if mute {
+            *action = Action::Audio(Cmd::Mute(p.key.clone(), !p.muted));
+        }
+    }
+    ui.add_space(10.0);
+    ui.label(RichText::new(t("Changes apply at once and Windows keeps them.", "Οι αλλαγές ισχύουν αμέσως και τις κρατούν τα Windows.")).font(regular(11.5)).color(SUB));
+}
+
+/// A name, a mute button and a volume slider with the level under it.
+/// Returns a new volume (0 to 1) when the slider moved, and whether mute was clicked.
+fn mixer_row(ui: &mut Ui, id: &str, name: &str, volume: f32, muted: bool, peak: f32) -> (Option<f32>, bool) {
+    let mut out = (None, false);
+    ui.push_id(id, |ui| {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(vec2(200.0, 30.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_min_width(200.0);
+                    ui.add(egui::Label::new(RichText::new(name).font(semibold(13.0)).color(if muted { SUB } else { TEXT })).truncate())
+                        .on_hover_text(name);
+                });
+                let (glyph, color) = if muted { (ic::MUTE, BAD) } else { (ic::VOLUME, TEXT) };
+                let label = if has_icons() { RichText::new(glyph).font(icon_font(15.0)).color(color) } else { RichText::new(if muted { "×" } else { "♪" }).color(color) };
+                let tip = if muted { t("Unmute", "Κατάργηση σίγασης") } else { t("Mute", "Σίγαση") };
+                if ui.add(egui::Button::new(label).min_size(vec2(36.0, 30.0))).on_hover_text(tip).clicked() {
+                    out.1 = true;
+                }
+                let width = (ui.available_width() - 70.0).max(120.0);
+                ui.spacing_mut().slider_width = width;
+                let mut pct = volume * 100.0;
+                let r = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).step_by(1.0).trailing_fill(true).custom_formatter(|x, _| format!("{x:.0}%")));
+                if r.changed() {
+                    out.0 = Some(pct / 100.0);
+                }
+                // the level, as a thin bar under the slider
+                let track = Rect::from_min_size(pos2(r.rect.left(), r.rect.bottom() + 3.0), vec2(width, 3.0));
+                let p = ui.painter();
+                p.rect_filled(track, CornerRadius::same(2), Color32::from_rgb(38, 42, 51));
+                let fill = track.width() * peak.clamp(0.0, 1.0);
+                if fill > 0.5 {
+                    let lit = Rect::from_min_size(track.min, vec2(fill, track.height()));
+                    p.rect_filled(lit, CornerRadius::same(2), if muted { SUB } else { GOOD });
+                }
+            });
+        });
+    });
+    ui.add_space(2.0);
+    out
+}
+
 fn page_shortcuts(ui: &mut Ui, s: &mut Settings, live: &Live) {
     group(ui, t("Shortcuts", "Συντομεύσεις"));
     card_frame().show(ui, |ui| {
@@ -1658,6 +1749,7 @@ pub fn settings_ui(ui: &mut Ui, s: &mut Settings, live: &Live, page: &mut Page) 
                             Page::Servers => page_servers(ui, s, live, &mut action),
                             Page::Alerts => page_alerts(ui, s, live, &mut action),
                             Page::History => page_history(ui, s, live),
+                            Page::Sound => page_sound(ui, live, &mut action),
                             Page::Shortcuts => page_shortcuts(ui, s, live),
                             Page::Updates => page_updates(ui, s, live, &mut action),
                         }
