@@ -60,6 +60,10 @@ single native exe.
   <img src="assets/screenshots/strip.png" alt="Strip style, Glass theme: a thin bar for a screen edge"><br><sub><b>Strip</b> · Glass</sub>
 </p>
 
+<p align="center">
+  <img src="assets/screenshots/mixer.png" width="320" alt="The volume mixer panel: the output device and each program playing sound, with a volume slider, a mute button and a level meter for each"><br><sub><b>Volume mixer</b> · opens from its own tray icon or the "Rigvane volume" shortcut</sub>
+</p>
+
 ## Features
 
 | | |
