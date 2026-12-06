@@ -59,17 +59,19 @@ pub const ASSET: &str = "Rigvane.exe";
 pub const ASSET: &str = "Rigvane-arm64.exe";
 
 /// A package manager that installed this copy and should also update it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Manager {
-    Scoop,
+    /// With the name Scoop installed it under: "rigvane", or "vitalpane"
+    /// for an install from before the app was renamed.
+    Scoop(String),
     Winget,
 }
 
 impl Manager {
-    pub fn command(self) -> &'static str {
+    pub fn command(&self) -> String {
         match self {
-            Manager::Scoop => "scoop update rigvane",
-            Manager::Winget => "winget upgrade PericlesBogris.Rigvane",
+            Manager::Scoop(name) => format!("scoop update {name}"),
+            Manager::Winget => "winget upgrade PericlesBogris.Rigvane".into(),
         }
     }
 }
@@ -77,8 +79,8 @@ impl Manager {
 /// Which package manager owns the exe at `path`, judged by its folder.
 pub fn manager(path: &str) -> Option<Manager> {
     let p = path.to_ascii_lowercase().replace('/', "\\");
-    if p.contains(r"\scoop\apps\") {
-        Some(Manager::Scoop)
+    if let Some((_, rest)) = p.split_once(r"\scoop\apps\") {
+        Some(Manager::Scoop(rest.split('\\').next().filter(|n| !n.is_empty()).unwrap_or("rigvane").into()))
     } else if p.contains(r"\microsoft\winget\packages\") || p.contains(r"\microsoft\winget\links\") || p.contains(r"\program files\winget\") {
         Some(Manager::Winget)
     } else {
@@ -89,7 +91,7 @@ pub fn manager(path: &str) -> Option<Manager> {
 /// `manager` of the running exe.
 pub fn this_manager() -> Option<Manager> {
     static M: std::sync::OnceLock<Option<Manager>> = std::sync::OnceLock::new();
-    *M.get_or_init(|| std::env::current_exe().ok().and_then(|p| manager(&p.to_string_lossy())))
+    M.get_or_init(|| std::env::current_exe().ok().and_then(|p| manager(&p.to_string_lossy()))).clone()
 }
 
 /// API URL of the release asset named exactly [`ASSET`].
@@ -198,8 +200,8 @@ mod tests {
     use super::*;
     #[test]
     fn package_managers_are_recognised_by_the_folder() {
-        assert_eq!(manager(r"C:\Users\x\scoop\apps\rigvane\current\Rigvane.exe"), Some(Manager::Scoop));
-        assert_eq!(manager(r"D:\Tools\Scoop\Apps\rigvane\1.3.0\Rigvane.exe"), Some(Manager::Scoop));
+        assert_eq!(manager(r"C:\Users\x\scoop\apps\rigvane\current\Rigvane.exe"), Some(Manager::Scoop("rigvane".into())));
+        assert_eq!(manager(r"D:\Tools\Scoop\Apps\rigvane\1.3.0\Rigvane.exe"), Some(Manager::Scoop("rigvane".into())));
         assert_eq!(
             manager(r"C:\Users\x\AppData\Local\Microsoft\WinGet\Packages\PericlesBogris.Rigvane_Microsoft.Winget.Source_8wekyb3d8bbwe\Rigvane.exe"),
             Some(Manager::Winget)
@@ -208,8 +210,14 @@ mod tests {
         assert_eq!(manager(r"C:\Program Files\WinGet\Packages\PericlesBogris.Rigvane_x\Rigvane.exe"), Some(Manager::Winget));
         assert_eq!(manager(r"C:\Users\x\Downloads\Rigvane.exe"), None);
         assert_eq!(manager(r"C:\scoopy\Rigvane.exe"), None);
-        assert_eq!(Manager::Scoop.command(), "scoop update rigvane");
+        assert_eq!(Manager::Scoop("rigvane".into()).command(), "scoop update rigvane");
         assert_eq!(Manager::Winget.command(), "winget upgrade PericlesBogris.Rigvane");
+    }
+    #[test]
+    fn scoop_is_told_the_name_it_installed_the_app_under() {
+        // installed as "vitalpane" before the app was renamed
+        assert_eq!(manager(r"C:\Users\x\scoop\apps\vitalpane\current\Rigvane.exe").unwrap().command(), "scoop update vitalpane");
+        assert_eq!(manager(r"D:\Tools\Scoop\Apps\rigvane\1.3.0\Rigvane.exe").unwrap().command(), "scoop update rigvane");
     }
     #[test]
     fn pick_asset_exact_name() {

@@ -1,0 +1,41 @@
+{
+  "version": "1.6.0",
+  "description": "Network speed, CPU, GPU, RAM, temperatures, FPS, ping, server status and volume for each program in a small desktop widget",
+  "homepage": "https://github.com/PericlesBogris/rigvane",
+  "license": "MIT",
+  "notes": "VitalPane is now called Rigvane, and this updates it to Rigvane. New installs: 'scoop install rigvane'. Your settings come along.",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v1.6.0/VitalPane.exe#/Rigvane.exe",
+      "hash": "ecd119a98e9205817d09c9b7114a4387457ffe4268ed200704aa831ed0ffc15b"
+    },
+    "arm64": {
+      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v1.6.0/VitalPane-arm64.exe#/Rigvane.exe",
+      "hash": "f4901f7e7bf67f9995096c7608f33cbf7bc424938c686bf83ecae8f84526ca9d"
+    }
+  },
+  "bin": "Rigvane.exe",
+  "shortcuts": [
+    [
+      "Rigvane.exe",
+      "Rigvane"
+    ]
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/PericlesBogris/rigvane/releases/download/v$version/Rigvane.exe",
+        "hash": {
+          "url": "$url.sha256"
+        }
+      },
+      "arm64": {
+        "url": "https://github.com/PericlesBogris/rigvane/releases/download/v$version/Rigvane-arm64.exe#/Rigvane.exe",
+        "hash": {
+          "url": "https://github.com/PericlesBogris/rigvane/releases/download/v$version/Rigvane-arm64.exe.sha256"
+        }
+      }
+    }
+  }
+}

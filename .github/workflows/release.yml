@@ -39,6 +39,10 @@ jobs:
           $a = (Get-FileHash dist/Rigvane-arm64.exe -Algorithm SHA256).Hash.ToLower()
           "$a  Rigvane-arm64.exe" | Set-Content -Encoding ascii dist/Rigvane-arm64.exe.sha256
           "arm64=$a" >> $env:GITHUB_OUTPUT
+          # The app was called VitalPane until 2.0.0, and its updater looks for
+          # these names: the same files under them keep old installs updating.
+          Copy-Item dist/Rigvane.exe dist/VitalPane.exe
+          Copy-Item dist/Rigvane-arm64.exe dist/VitalPane-arm64.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -58,12 +62,16 @@ jobs:
             dist/Rigvane.exe.sha256
             dist/Rigvane-arm64.exe
             dist/Rigvane-arm64.exe.sha256
+            dist/VitalPane.exe
+            dist/VitalPane-arm64.exe
           body: |
             **SHA-256** of `Rigvane.exe`: `${{ steps.sha.outputs.hash }}`
 
             **SHA-256** of `Rigvane-arm64.exe` (Windows on ARM): `${{ steps.sha.outputs.arm64 }}`
 
             Check it in PowerShell: `Get-FileHash .\Rigvane.exe`
+
+            Rigvane was called VitalPane until 2.0.0. `VitalPane.exe` and `VitalPane-arm64.exe` are the same files under the old names, so that VitalPane can update itself; download `Rigvane.exe`.
           generate_release_notes: true
 
     outputs:
@@ -87,27 +95,31 @@ jobs:
         with:
           ref: main
 
-      - name: Update the Scoop manifest
+      - name: Update the Scoop manifests
         shell: pwsh
         env:
           HASH: ${{ needs.windows.outputs.hash }}
           ARM64: ${{ needs.windows.outputs.arm64 }}
         run: |
-          if (-not (Test-Path bucket/rigvane.json)) { throw "bucket/rigvane.json is not on main: merge the release before tagging" }
+          # rigvane.json, and vitalpane.json for installs made before the app was renamed
+          $files = 'bucket/rigvane.json', 'bucket/vitalpane.json'
+          foreach ($f in $files) { if (-not (Test-Path $f)) { throw "$f is not on main: merge the release before tagging" } }
           $v = $env:REF_NAME.TrimStart('v')
           $base = "https://github.com/$env:REPO/releases/download/v$v"
-          $m = Get-Content bucket/rigvane.json -Raw | ConvertFrom-Json
-          $m.version = $v
-          $m.architecture.'64bit'.url = "$base/Rigvane.exe"
-          $m.architecture.'64bit'.hash = $env:HASH
-          $m.architecture.arm64.url = "$base/Rigvane-arm64.exe#/Rigvane.exe"
-          $m.architecture.arm64.hash = $env:ARM64
-          ($m | ConvertTo-Json -Depth 10) + "`n" | Set-Content -NoNewline -Encoding utf8NoBOM bucket/rigvane.json
+          foreach ($f in $files) {
+            $m = Get-Content $f -Raw | ConvertFrom-Json
+            $m.version = $v
+            $m.architecture.'64bit'.url = "$base/Rigvane.exe"
+            $m.architecture.'64bit'.hash = $env:HASH
+            $m.architecture.arm64.url = "$base/Rigvane-arm64.exe#/Rigvane.exe"
+            $m.architecture.arm64.hash = $env:ARM64
+            ($m | ConvertTo-Json -Depth 10) + "`n" | Set-Content -NoNewline -Encoding utf8NoBOM $f
+          }
           git diff --stat
           if (git status --porcelain bucket) {
             git config user.name 'PericlesBogris'
             git config user.email '19520479+PericlesBogris@users.noreply.github.com'
-            git commit -m "Scoop: Rigvane $v" -- bucket/rigvane.json
+            git commit -m "Scoop: Rigvane $v" -- $files
             git pull --rebase origin main
             git push origin HEAD:main
           }

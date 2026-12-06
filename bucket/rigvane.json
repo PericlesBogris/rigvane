@@ -1,16 +1,16 @@
 {
   "version": "1.6.0",
-  "description": "Network speed, CPU, GPU, RAM, temperatures, ping and server status in a small desktop widget",
+  "description": "Network speed, CPU, GPU, RAM, temperatures, FPS, ping, server status and volume for each program in a small desktop widget",
   "homepage": "https://github.com/PericlesBogris/rigvane",
   "license": "MIT",
   "notes": "Rigvane updates through Scoop: run 'scoop update rigvane'. Your settings stay in your AppData folder when you update or uninstall.",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v1.6.0/Rigvane.exe",
+      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v1.6.0/VitalPane.exe#/Rigvane.exe",
       "hash": "ecd119a98e9205817d09c9b7114a4387457ffe4268ed200704aa831ed0ffc15b"
     },
     "arm64": {
-      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v1.6.0/Rigvane-arm64.exe#/Rigvane.exe",
+      "url": "https://github.com/PericlesBogris/rigvane/releases/download/v1.6.0/VitalPane-arm64.exe#/Rigvane.exe",
       "hash": "f4901f7e7bf67f9995096c7608f33cbf7bc424938c686bf83ecae8f84526ca9d"
     }
   },
