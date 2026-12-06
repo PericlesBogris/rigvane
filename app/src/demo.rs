@@ -96,6 +96,10 @@ pub fn add_traffic(net: &mut crate::net::NetMonitor, t: f64, dt: f64) {
 pub fn audio() -> crate::audio::View {
     use crate::audio::{group, Session, View};
     let s = |pid: u32, exe: &str, volume: f32, muted: bool, peak: f32| Session { pid, exe: exe.into(), display: String::new(), system: exe.is_empty(), volume, muted, peak };
+    let mut programs = group(&[s(10, "Game.exe", 0.8, false, 0.55), s(11, "chrome.exe", 0.45, false, 0.2), s(12, "Discord.exe", 0.3, false, 0.35), s(13, "steam.exe", 0.2, true, 0.0), s(0, "", 0.5, false, 0.0)]);
+    for p in programs.iter_mut().filter(|p| p.key != crate::audio::SYSTEM) {
+        p.playing = true;
+    }
     View {
         ready: true,
         no_device: false,
@@ -103,7 +107,7 @@ pub fn audio() -> crate::audio::View {
         master: 0.62,
         master_muted: false,
         master_peak: 0.48,
-        programs: group(&[s(10, "Game.exe", 0.8, false, 0.55), s(11, "chrome.exe", 0.45, false, 0.2), s(12, "Discord.exe", 0.3, false, 0.35), s(13, "steam.exe", 0.2, true, 0.0), s(0, "", 0.5, false, 0.0)]),
+        programs,
     }
 }
 

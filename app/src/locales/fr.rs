@@ -267,6 +267,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Windows notifications for temperatures and connection.", "Notifications Windows pour les températures et la connexion."),
     ("Write", "Écriture"),
     ("You have the latest version", "Vous avez la dernière version"),
+    ("Your device's volume and the programs playing now. The mouse wheel on a row changes its volume, a click on the speaker mutes it, a click on the bar sets it.", "Le volume de ton périphérique et les programmes qui jouent du son. La molette sur une ligne change son volume, un clic sur le haut-parleur le coupe, un clic sur la barre le règle."),
     ("Your own colours", "Vos propres couleurs"),
     ("Your system", "Votre système"),
     ("avg", "moy."),

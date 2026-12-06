@@ -90,6 +90,8 @@ struct App {
     page: ui::Page,
     /// Started the first time the volume mixer is shown.
     mixer: Option<audio::Mixer>,
+    /// Its reading for this frame, while the widget or the settings show it.
+    audio_view: Option<audio::View>,
     // ping / monitors / updates / alerts
     ping_target: Arc<Mutex<String>>,
     ping: Arc<Mutex<probe::PingState>>,
@@ -305,6 +307,7 @@ impl App {
             focus_settings: false,
             page: demo.and_then(|d| d.page).unwrap_or_default(),
             mixer: demo.map(|_| audio::Mixer::demo(demo::audio())),
+            audio_view: None,
             s,
         }
     }
@@ -340,7 +343,7 @@ impl App {
 
     /// Push window commands whenever the settings that affect the window change.
     fn apply_window(&mut self, ctx: &egui::Context) {
-        let data = overlay::Data { net: &self.net, sys: &self.snap, ping: &self.ping_snap, mons: &self.mon_snap };
+        let data = overlay::Data { net: &self.net, sys: &self.snap, ping: &self.ping_snap, mons: &self.mon_snap, audio: self.audio_view.as_ref() };
         let size = overlay::size(&self.s, &data);
         let monitor = ctx.input(|i| i.viewport().monitor_size);
         let prev = self.applied.clone();
@@ -708,12 +711,19 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.s.hidden = true;
         }
+        // The mixer reads only while something shows it: the widget or its settings page.
+        let on_page = self.show_settings && self.page == ui::Page::Sound;
+        let on_widget = self.s.show_sound && !self.s.hidden;
+        if (on_page || on_widget) && self.mixer.is_none() {
+            self.mixer = Some(audio::Mixer::start());
+        }
+        self.audio_view = self.mixer.as_ref().filter(|_| on_page || on_widget).map(|m| m.view());
         self.apply_window(&ctx);
 
         // ----- overlay -----
         let rect = ui.max_rect();
         let resp = ui.interact(rect, ui.scope_id().with("overlay"), Sense::click_and_drag());
-        let data = overlay::Data { net: &self.net, sys: &self.snap, ping: &self.ping_snap, mons: &self.mon_snap };
+        let data = overlay::Data { net: &self.net, sys: &self.snap, ping: &self.ping_snap, mons: &self.mon_snap, audio: self.audio_view.as_ref() };
         overlay::draw(ui.painter(), rect, &self.s, &data);
 
         // Resting the pointer on an item shows a small popup with details (the
@@ -767,6 +777,45 @@ impl eframe::App for App {
             );
         }
 
+        // Volume mixer rows: the wheel sets the volume, the speaker mutes, a click on the bar sets that volume.
+        if !self.s.click_through && !self.s.hidden {
+            let hits = overlay::sound_hits(rect, &self.s, &data);
+            let pointer = ctx.pointer_hover_pos();
+            // the wheel this frame, in points: a notch is one line, 50 points
+            let wheel: f32 = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .map(|e| match e {
+                        egui::Event::MouseWheel { unit, delta, .. } => match unit {
+                            egui::MouseWheelUnit::Point => delta.y,
+                            egui::MouseWheelUnit::Line => delta.y * 50.0,
+                            egui::MouseWheelUnit::Page => delta.y * 500.0,
+                        },
+                        _ => 0.0,
+                    })
+                    .sum()
+            });
+            for (i, h) in hits.iter().enumerate() {
+                let icon = ui.interact(h.icon, ui.scope_id().with(("mix-icon", i)), Sense::click());
+                let bar = ui.interact(h.bar, ui.scope_id().with(("mix-bar", i)), Sense::click());
+                let cmd = if icon.clicked() {
+                    Some(h.target.mute(!h.muted))
+                } else if let Some(at) = bar.interact_pointer_pos().filter(|_| bar.clicked()) {
+                    Some(h.target.volume(audio::level((at.x - h.bar.left()) / h.bar.width())))
+                } else if wheel != 0.0 && pointer.is_some_and(|p| h.row.contains(p)) {
+                    Some(h.target.volume(audio::wheel(h.volume, wheel)))
+                } else {
+                    None
+                };
+                if icon.hovered() || bar.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if let (Some(cmd), Some(m)) = (cmd, &self.mixer) {
+                    m.send(cmd);
+                }
+            }
+        }
+
         // Task Manager button (registered after the overlay so it wins the click)
         if let Some(br) = overlay::taskmgr_rect(rect, &self.s) {
             let b = ui.interact(br, ui.scope_id().with("taskmgr"), Sense::click());
@@ -818,11 +867,10 @@ impl eframe::App for App {
                 )
             };
             let speed_snap = self.speed.lock().map(|g| g.clone()).unwrap_or_default();
+            // a click on the page in the sidebar shows it from the next frame
             if self.page == ui::Page::Sound && self.mixer.is_none() {
                 self.mixer = Some(audio::Mixer::start());
             }
-            // asking only while the page is open lets the mixer's thread rest otherwise
-            let audio_view = self.mixer.as_ref().filter(|_| self.page == ui::Page::Sound).map(|m| m.view());
             let live = ui::Live {
                 history: &self.history,
                 now: self.history_t0 + self.started.elapsed().as_secs_f64(),
@@ -836,7 +884,7 @@ impl eframe::App for App {
                 autostart_error: self.autostart_error.as_deref(),
                 remote_status: self.remote_status.lock().ok().and_then(|g| g.clone()),
                 speed: &speed_snap,
-                audio: audio_view.as_ref(),
+                audio: self.audio_view.as_ref(),
             };
             let mut page = self.page;
             let mut close = false;

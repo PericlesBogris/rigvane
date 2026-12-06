@@ -345,6 +345,8 @@ pub struct Settings {
     pub show_battery: bool,
     /// Frame rate while a full-screen game is in front (needs VitalPane Sensor).
     pub show_game: bool,
+    /// The volume mixer on the widget: the device and the programs playing.
+    pub show_sound: bool,
     pub always_on_top: bool,
     pub click_through: bool,
     pub autostart: bool,
@@ -419,6 +421,7 @@ impl Default for Settings {
             hidden_disks: Vec::new(),
             show_battery: true,
             show_game: true,
+            show_sound: false,
             always_on_top: true,
             click_through: false,
             autostart: false,

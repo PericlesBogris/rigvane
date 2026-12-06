@@ -185,7 +185,7 @@ pub struct Live<'a> {
 
 impl Live<'_> {
     fn data(&self) -> overlay::Data<'_> {
-        overlay::Data { net: self.net, sys: self.snap, ping: self.ping, mons: self.mons }
+        overlay::Data { net: self.net, sys: self.snap, ping: self.ping, mons: self.mons, audio: None }
     }
 }
 
@@ -816,6 +816,9 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
     });
     row(ui, t("Games (FPS)", "Παιχνίδια (FPS)"), Some(t("While a full-screen game is in front: frames per second and the 1% low (the slowest 1% of frames). Needs VitalPane Sensor, below.", "Όσο ένα παιχνίδι σε πλήρη οθόνη είναι μπροστά: καρέ ανά δευτερόλεπτο και το 1% low (το πιο αργό 1% των καρέ). Χρειάζεται το VitalPane Sensor, παρακάτω.")), |ui| {
         toggle(ui, &mut s.show_game);
+    });
+    row(ui, t("Volume mixer", "Μίκτης έντασης"), Some(t("Your device's volume and the programs playing now. The mouse wheel on a row changes its volume, a click on the speaker mutes it, a click on the bar sets it.", "Η ένταση της συσκευής σου και τα προγράμματα που παίζουν τώρα. Η ροδέλα του ποντικιού πάνω σε μια γραμμή αλλάζει την ένταση, ένα κλικ στο ηχείο τη σιγάζει, ένα κλικ στη μπάρα την ορίζει.")), |ui| {
+        toggle(ui, &mut s.show_sound);
     });
 
     group(ui, t("Order", "Σειρά"));

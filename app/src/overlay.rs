@@ -15,6 +15,8 @@ pub struct Data<'a> {
     pub sys: &'a SysSnap,
     pub ping: &'a PingState,
     pub mons: &'a [MonState],
+    /// The volume mixer's last reading, while the widget shows it.
+    pub audio: Option<&'a crate::audio::View>,
 }
 
 pub fn semibold(size: f32) -> FontId {
@@ -99,6 +101,44 @@ enum Item {
     Battery,
     Servers,
     Game,
+    /// The device volume, in the one-line styles.
+    Sound,
+}
+
+/// A row of the widget's volume mixer.
+#[derive(Clone, Debug)]
+struct SoundRow {
+    target: crate::audio::Target,
+    name: String,
+    volume: f32,
+    muted: bool,
+    peak: f32,
+}
+
+/// Programs listed on the widget, after the device.
+const SOUND_PROGRAMS: usize = 5;
+
+/// The device, then (where there is room for rows) the programs playing.
+fn sound_rows(v: &crate::audio::View, style: Style) -> Vec<SoundRow> {
+    use crate::audio::{short_device, Target};
+    let device = short_device(&v.device);
+    let mut rows = vec![SoundRow {
+        target: Target::Master,
+        name: if device.is_empty() { t("Speakers", "Ηχεία").into() } else { device.into() },
+        volume: v.master,
+        muted: v.master_muted,
+        peak: v.master_peak,
+    }];
+    if matches!(style, Style::Card | Style::Compact) {
+        rows.extend(v.programs.iter().filter(|p| p.playing).take(SOUND_PROGRAMS).map(|p| SoundRow {
+            target: Target::Program(p.key.clone()),
+            name: p.name.clone(),
+            volume: p.volume,
+            muted: p.muted,
+            peak: p.peak,
+        }));
+    }
+    rows
 }
 
 struct Show {
@@ -115,6 +155,8 @@ struct Show {
     temps: bool,
     game: bool,
     servers: bool,
+    /// The volume mixer's rows; empty when it is off.
+    sound: Vec<SoundRow>,
     /// Order of the one-line and row styles, and of the Card tiles.
     line: Vec<Metric>,
     card: Vec<Metric>,
@@ -167,6 +209,10 @@ fn show(s: &Settings, d: &Data) -> Show {
         temps: s.show_temps,
         servers: s.show_monitors && !s.monitors.is_empty(),
         game: s.show_game && d.sys.game.is_some(),
+        sound: match d.audio {
+            Some(v) if s.show_sound && v.ready && !v.no_device => sound_rows(v, s.style),
+            _ => Vec::new(),
+        },
         line: s.ordered(false),
         card: s.ordered(true),
     };
@@ -193,6 +239,15 @@ fn line_items(sh: &Show) -> Vec<Item> {
             Metric::Net => v.extend([Item::Down, Item::Up]),
             _ => v.push(item_of(*m)),
         }
+    }
+    v
+}
+
+/// Items of the Minimal and Strip styles: the rows' items, then the device volume.
+fn inline_items(sh: &Show) -> Vec<Item> {
+    let mut v = line_items(sh);
+    if !sh.sound.is_empty() {
+        v.push(Item::Sound);
     }
     v
 }
@@ -231,6 +286,7 @@ fn inline_width(item: Item, sh: &Show) -> f32 {
         Item::Disk(_) | Item::Battery => 84.0,
         Item::Servers => 84.0,
         Item::Game => 112.0,
+        Item::Sound => 66.0,
     }
 }
 
@@ -246,6 +302,11 @@ const TILE_GAP: f32 = 8.0;
 const CHIP_H: f32 = 22.0;
 
 const ROW_H: f32 = 21.0;
+/// A volume row in the Card style, and the padding around the rows.
+const SOUND_ROW: f32 = 22.0;
+const SOUND_PAD: f32 = 4.0;
+/// The Compact style is this wide with the volume rows (a name, a bar, a percentage).
+const COMPACT_SOUND_W: f32 = 200.0;
 
 fn gutter(s: &Settings) -> f32 {
     if s.taskmgr_button == TaskMgrButton::Always && s.style != Style::Card {
@@ -261,7 +322,7 @@ pub fn size(s: &Settings, d: &Data) -> Vec2 {
     let k = s.scale;
     let v = match s.style {
         Style::Minimal => {
-            let items = line_items(&sh);
+            let items = inline_items(&sh);
             let w: f32 = items.iter().map(|i| inline_width(*i, &sh)).sum::<f32>()
                 + GAP * (items.len().saturating_sub(1)) as f32
                 + 24.0
@@ -269,7 +330,7 @@ pub fn size(s: &Settings, d: &Data) -> Vec2 {
             vec2(w, 30.0)
         }
         Style::Strip => {
-            let items = line_items(&sh);
+            let items = inline_items(&sh);
             let mut w: f32 = items.iter().map(|i| inline_width(*i, &sh)).sum::<f32>()
                 + GAP * (items.len().saturating_sub(1)) as f32
                 + 20.0
@@ -283,8 +344,10 @@ pub fn size(s: &Settings, d: &Data) -> Vec2 {
             vec2(w, 24.0)
         }
         Style::Compact => {
-            let rows = line_items(&sh).len() as f32;
-            vec2(if sh.temps { 170.0 } else { 140.0 } + gutter(s), rows * ROW_H + 12.0)
+            let rows = (line_items(&sh).len() + sh.sound.len()) as f32;
+            let w: f32 = if sh.temps { 170.0 } else { 140.0 };
+            let w = if sh.sound.is_empty() { w } else { w.max(COMPACT_SOUND_W) };
+            vec2(w + gutter(s), rows * ROW_H + 12.0)
         }
         Style::Card => {
             let mut h = CARD_PAD * 2.0 + CARD_HEADER;
@@ -311,6 +374,13 @@ pub fn size(s: &Settings, d: &Data) -> Vec2 {
                     h += 12.0;
                 }
                 h += rows * CHIP_H;
+                sections += 1;
+            }
+            if !sh.sound.is_empty() {
+                if sections > 0 {
+                    h += 12.0;
+                }
+                h += sh.sound.len() as f32 * SOUND_ROW + SOUND_PAD * 2.0;
             }
             vec2(CARD_W, h)
         }
@@ -333,6 +403,145 @@ pub fn taskmgr_rect(rect: Rect, s: &Settings) -> Option<Rect> {
             size,
         )),
         _ => Some(Rect::from_center_size(pos2(rect.right() - 14.0 * k, rect.center().y), size)),
+    }
+}
+
+// ------------------------------------------------------------------ volume mixer
+
+/// A row of the widget's volume mixer and the places that take the mouse.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoundHit {
+    pub target: crate::audio::Target,
+    /// The wheel changes the volume anywhere in it.
+    pub row: Rect,
+    /// A click mutes or unmutes.
+    pub icon: Rect,
+    /// A click sets the volume to that point; empty where there is no bar.
+    pub bar: Rect,
+    pub volume: f32,
+    pub muted: bool,
+}
+
+pub fn sound_hits(rect: Rect, s: &Settings, d: &Data) -> Vec<SoundHit> {
+    let sh = show(s, d);
+    sound_places(rect, s, &sh)
+        .into_iter()
+        .zip(&sh.sound)
+        .map(|((row, icon, bar), r)| SoundHit { target: r.target.clone(), row, icon, bar, volume: r.volume, muted: r.muted })
+        .collect()
+}
+
+/// Where each volume row sits: the row, its speaker and its bar.
+fn sound_places(rect: Rect, s: &Settings, sh: &Show) -> Vec<(Rect, Rect, Rect)> {
+    let k = s.scale;
+    let n = sh.sound.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let speaker = |x: f32, cy: f32| Rect::from_center_size(pos2(x + 7.0 * k, cy), vec2(16.0, 16.0) * k);
+    match s.style {
+        Style::Minimal | Style::Strip => inline_layout(rect, s, sh)
+            .into_iter()
+            .filter(|(it, _)| *it == Item::Sound)
+            .map(|(it, x)| {
+                let row = Rect::from_min_max(pos2(x - 4.0 * k, rect.top()), pos2(x + (inline_width(it, sh) + 4.0) * k, rect.bottom()));
+                let icon = speaker(x, rect.center().y);
+                (row, icon, Rect::from_min_size(icon.right_center(), Vec2::ZERO))
+            })
+            .collect(),
+        Style::Compact => {
+            let pad = 11.0 * k;
+            let right = rect.right() - pad - gutter(s) * k;
+            let first = line_items(sh).len();
+            (0..n)
+                .map(|i| {
+                    let top = rect.top() + 6.0 * k + ROW_H * k * (first + i) as f32;
+                    let row = Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right() - gutter(s) * k, top + ROW_H * k));
+                    let cy = row.center().y;
+                    let icon = speaker(rect.left() + pad - 2.0 * k, cy);
+                    let bar = Rect::from_min_max(pos2(rect.left() + pad + 78.0 * k, cy - 5.0 * k), pos2(right - 36.0 * k, cy + 5.0 * k));
+                    (row, icon, bar)
+                })
+                .collect()
+        }
+        Style::Card => {
+            let inner = rect.shrink(CARD_PAD * k);
+            let top = inner.bottom() - (n as f32 * SOUND_ROW + SOUND_PAD) * k;
+            (0..n)
+                .map(|i| {
+                    let y = top + i as f32 * SOUND_ROW * k;
+                    let row = Rect::from_min_max(pos2(inner.left(), y), pos2(inner.right(), y + SOUND_ROW * k));
+                    let cy = row.center().y;
+                    let icon = speaker(inner.left() + 6.0 * k, cy);
+                    let bar = Rect::from_min_max(pos2(inner.left() + 104.0 * k, cy - 5.0 * k), pos2(inner.right() - 44.0 * k, cy + 5.0 * k));
+                    (row, icon, bar)
+                })
+                .collect()
+        }
+    }
+}
+
+/// A speaker, with sound waves or, when muted, a cross.
+fn speaker(p: &Painter, r: Rect, muted: bool, color: Color32) {
+    let at = |x: f32, y: f32| pos2(r.left() + r.width() * x, r.top() + r.height() * y);
+    let body = vec![at(0.08, 0.38), at(0.28, 0.38), at(0.52, 0.14), at(0.52, 0.86), at(0.28, 0.62), at(0.08, 0.62)];
+    p.add(Shape::convex_polygon(body, color, Stroke::NONE));
+    let w = (r.width() / 11.0).max(1.0);
+    if muted {
+        p.line_segment([at(0.66, 0.36), at(0.94, 0.64)], Stroke::new(w, color));
+        p.line_segment([at(0.94, 0.36), at(0.66, 0.64)], Stroke::new(w, color));
+    } else {
+        for radius in [0.2, 0.36] {
+            let pts: Vec<Pos2> = (-3..=3)
+                .map(|i| {
+                    let a = i as f32 * 0.22;
+                    at(0.5 + radius * a.cos(), 0.5 + radius * a.sin())
+                })
+                .collect();
+            p.add(Shape::line(pts, Stroke::new(w, color)));
+        }
+    }
+}
+
+/// The volume as a bar, and the sound playing now as its brighter part.
+fn volume_bar(p: &Painter, r: Rect, row: &SoundRow, pal: &Palette, k: f32) {
+    let track = Rect::from_center_size(r.center(), vec2(r.width(), 4.0 * k));
+    let round = CornerRadius::same((2.0 * k) as u8);
+    p.rect_filled(track, round, with_alpha(pal.dim, 0.18));
+    let color = if row.muted { pal.dim } else { pal.down };
+    let vol = row.volume.clamp(0.0, 1.0);
+    if vol > 0.0 {
+        p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * vol, track.height())), round, with_alpha(color, 0.45));
+        let lit = track.width() * vol * row.peak.clamp(0.0, 1.0);
+        if lit > 0.5 && !row.muted {
+            p.rect_filled(Rect::from_min_size(track.min, vec2(lit, track.height())), round, color);
+        }
+    }
+}
+
+fn volume_pct(row: &SoundRow) -> String {
+    format!("{:.0}%", row.volume.clamp(0.0, 1.0) * 100.0)
+}
+
+/// The volume rows of the Compact and Card styles.
+fn draw_sound_rows(p: &Painter, rect: Rect, s: &Settings, sh: &Show, pal: &Palette) {
+    let k = s.scale;
+    let places = sound_places(rect, s, sh);
+    if s.style == Style::Card {
+        if let (Some((first, _, _)), Some((last, _, _))) = (places.first(), places.last()) {
+            let panel = Rect::from_min_max(first.min - vec2(0.0, SOUND_PAD * k), last.max + vec2(0.0, SOUND_PAD * k));
+            p.rect_filled(panel, CornerRadius::same((8.0 * k) as u8), with_alpha(pal.dim, 0.08));
+        }
+    }
+    let (name_chars, size) = if s.style == Style::Card { (13, 11.0) } else { (11, 10.5) };
+    for ((row, icon, bar), r) in places.iter().zip(&sh.sound) {
+        let cy = row.center().y;
+        speaker(p, *icon, r.muted, if r.muted { BAD } else { pal.dim });
+        let name_left = if s.style == Style::Card { row.left() + 24.0 * k } else { icon.right() + 4.0 * k };
+        p.text(pos2(name_left, cy), Align2::LEFT_CENTER, truncate(&r.name, name_chars), regular(size * k), if r.muted { pal.dim } else { pal.text });
+        volume_bar(p, *bar, r, pal, k);
+        let right = if s.style == Style::Card { row.right() - 4.0 * k } else { rect.right() - 11.0 * k - gutter(s) * k };
+        p.text(pos2(right, cy), Align2::RIGHT_CENTER, volume_pct(r), semibold(size * k), if r.muted { pal.dim } else { pal.text });
     }
 }
 
@@ -649,6 +858,12 @@ fn inline_item(p: &Painter, x: f32, cy: f32, item: Item, d: &Data, s: &Settings,
             ];
             runs(p, pos2(x, cy), Align2::LEFT_CENTER, &parts);
         }
+        Item::Sound => {
+            if let Some(r) = sh.sound.first() {
+                speaker(p, Rect::from_center_size(pos2(x + 7.0 * k, cy), vec2(16.0, 16.0) * k), r.muted, if r.muted { BAD } else { pal.dim });
+                runs(p, pos2(x + 19.0 * k, cy), Align2::LEFT_CENTER, &[(format!("{:.0}", r.volume.clamp(0.0, 1.0) * 100.0), semibold(size), if r.muted { pal.dim } else { pal.text }), ("%".into(), regular(size * 0.72), pal.dim)]);
+            }
+        }
         Item::Servers => {
             let sm = servers(d.mons, s.monitors.len());
             let c = if sm.down > 0 { BAD } else if sm.up == sm.total { GOOD } else { pal.dim };
@@ -773,7 +988,7 @@ fn inline_layout(rect: Rect, s: &Settings, sh: &Show) -> Vec<(Item, f32)> {
     let strip = s.style == Style::Strip;
     let mut x = rect.left() + if strip { 10.0 } else { 12.0 } * k;
     let mut out = Vec::new();
-    for it in line_items(sh) {
+    for it in inline_items(sh) {
         out.push((it, x));
         x += (inline_width(it, sh) + GAP) * k;
         if strip && it == Item::Up {
@@ -1099,6 +1314,7 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
                     }
                 }
             }
+            draw_sound_rows(p, rect, s, &sh, &pal);
         }
         Style::Card => {
             let inner = rect.shrink(CARD_PAD * k);
@@ -1162,6 +1378,7 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
                     server_chip(p, r, &cfg.name, state, &pal, k);
                 }
             }
+            draw_sound_rows(p, rect, s, &sh, &pal);
         }
     }
 }
@@ -1174,7 +1391,7 @@ mod tests {
     fn items(s: &Settings) -> (Vec<Item>, Vec<Item>) {
         let (net, ping) = (NetMonitor::new(), PingState::default());
         let sys = SysSnap { gpu: Some(Default::default()), ..SysSnap::default() };
-        let sh = show(s, &Data { net: &net, sys: &sys, ping: &ping, mons: &[] });
+        let sh = show(s, &Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None });
         (line_items(&sh), tile_items(&sh))
     }
     #[test]
@@ -1183,17 +1400,17 @@ mod tests {
         let sys = sys_with_everything(); // C: and D:
         let pal = Settings::default().palette();
         let both = Settings::default();
-        let sh = show(&both, &Data { net: &net, sys: &sys, ping: &ping, mons: &[] });
+        let sh = show(&both, &Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None });
         let disks = |v: Vec<Item>| v.into_iter().filter(|i| matches!(i, Item::Disk(_))).collect::<Vec<_>>();
         assert!(disks(line_items(&sh)) == [Item::Disk(0), Item::Disk(1)]);
         assert!(disks(tile_items(&sh)) == [Item::Disk(0), Item::Disk(1)]);
         assert_eq!((item_val(Item::Disk(0), &sys, &pal).label, item_val(Item::Disk(1), &sys, &pal).label), ("C:".to_string(), "D:".to_string()));
         assert_eq!(item_val(Item::Disk(1), &sys, &pal).pct.map(|p| p.round()), Some(100.0));
         let one = Settings { hidden_disks: vec!["c:".into()], ..Settings::default() };
-        let sh = show(&one, &Data { net: &net, sys: &sys, ping: &ping, mons: &[] });
+        let sh = show(&one, &Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None });
         assert!(disks(line_items(&sh)) == [Item::Disk(1)]);
         let none = Settings { hidden_disks: vec!["C:".into(), "D:".into()], ..Settings::default() };
-        let sh = show(&none, &Data { net: &net, sys: &sys, ping: &ping, mons: &[] });
+        let sh = show(&none, &Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None });
         assert!(disks(line_items(&sh)).is_empty() && disks(tile_items(&sh)).is_empty());
         // a drive that is gone (unplugged) does not break anything
         assert_eq!(item_val(Item::Disk(9), &sys, &pal).pct, None);
@@ -1234,7 +1451,7 @@ mod tests {
     #[test]
     fn hover_areas_sit_inside_the_widget() {
         let (net, sys, ping) = (NetMonitor::new(), sys_with_everything(), PingState::default());
-        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[] };
+        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None };
         for style in Style::ALL {
             let s = with_servers(style);
             let rect = Rect::from_min_size(Pos2::ZERO, size(&s, &d));
@@ -1250,10 +1467,102 @@ mod tests {
         }
     }
 
+    fn mixer_view(playing: usize) -> crate::audio::View {
+        use crate::audio::{Program, View, SYSTEM};
+        let p = |key: String, playing: bool| Program { name: key.clone(), key, volume: 0.5, muted: false, peak: 0.2, playing };
+        let mut programs: Vec<Program> = (0..playing).map(|i| p(format!("app{i}.exe"), true)).collect();
+        programs.push(p("quiet.exe".into(), false));
+        programs.push(p(SYSTEM.into(), false));
+        View { ready: true, device: "Headphones (USB)".into(), master: 0.6, programs, ..View::default() }
+    }
+    fn with_sound(style: Style) -> Settings {
+        Settings { style, show_sound: true, ..Settings::default() }
+    }
+
+    #[test]
+    fn the_widget_mixer_is_off_unless_turned_on() {
+        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
+        let view = mixer_view(2);
+        let with = Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: Some(&view) };
+        let without = Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None };
+        for style in Style::ALL {
+            let s = Settings { style, ..Settings::default() };
+            assert_eq!(size(&s, &with), size(&s, &without), "{style:?}");
+            assert!(sound_hits(Rect::from_min_size(Pos2::ZERO, size(&s, &with)), &s, &with).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_mixer_rows_are_the_device_and_the_programs_playing() {
+        use crate::audio::Target;
+        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
+        let view = mixer_view(2);
+        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: Some(&view) };
+        let off = Data { audio: None, ..Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None } };
+        for style in [Style::Card, Style::Compact] {
+            let s = with_sound(style);
+            let rect = Rect::from_min_size(Pos2::ZERO, size(&s, &d));
+            assert!(rect.height() > size(&s, &off).y, "{style:?}: room for the rows");
+            let hits = sound_hits(rect, &s, &d);
+            let targets: Vec<Target> = hits.iter().map(|h| h.target.clone()).collect();
+            assert_eq!(targets, [Target::Master, Target::Program("app0.exe".into()), Target::Program("app1.exe".into())], "{style:?}");
+            assert_eq!((hits[0].volume, hits[1].volume), (0.6, 0.5));
+            for h in &hits {
+                assert!(rect.expand(1.0).contains_rect(h.row), "{style:?}: {:?} not in {rect:?}", h.row);
+                assert!(h.row.contains_rect(h.icon) && h.row.expand(1.0).contains_rect(h.bar), "{style:?}");
+                assert!(h.icon.right() <= h.bar.left(), "{style:?}: the speaker comes first");
+                assert!(h.bar.width() > 20.0, "{style:?}: a bar to click");
+            }
+            for w in hits.windows(2) {
+                assert!(w[0].row.bottom() <= w[1].row.top() + 0.5, "{style:?}: rows do not overlap");
+            }
+        }
+    }
+
+    #[test]
+    fn the_widget_lists_five_programs_at_most() {
+        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
+        let view = mixer_view(8);
+        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: Some(&view) };
+        let s = with_sound(Style::Card);
+        assert_eq!(sound_hits(Rect::from_min_size(Pos2::ZERO, size(&s, &d)), &s, &d).len(), 6);
+    }
+
+    #[test]
+    fn the_one_line_styles_have_room_only_for_the_device() {
+        use crate::audio::Target;
+        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
+        let view = mixer_view(3);
+        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: Some(&view) };
+        for style in [Style::Minimal, Style::Strip] {
+            let s = with_sound(style);
+            let rect = Rect::from_min_size(Pos2::ZERO, size(&s, &d));
+            assert!(rect.width() > size(&Settings { show_sound: false, ..s.clone() }, &d).x, "{style:?}: wider");
+            let hits = sound_hits(rect, &s, &d);
+            assert_eq!(hits.len(), 1, "{style:?}");
+            assert_eq!(hits[0].target, Target::Master);
+            assert!(rect.expand(1.0).contains_rect(hits[0].row), "{style:?}");
+            // and it does not open a popup
+            assert!(hover_at(rect, &s, &d, hits[0].row.center()).is_none(), "{style:?}");
+        }
+    }
+
+    #[test]
+    fn no_rows_before_the_first_reading_or_without_a_device() {
+        let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
+        for view in [crate::audio::View::default(), crate::audio::View { ready: true, no_device: true, ..crate::audio::View::default() }] {
+            let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: Some(&view) };
+            for style in Style::ALL {
+                let s = with_sound(style);
+                assert!(sound_hits(Rect::from_min_size(Pos2::ZERO, size(&s, &d)), &s, &d).is_empty(), "{style:?}");
+            }
+        }
+    }
+
     #[test]
     fn servers_popup_only_outside_the_card_style() {
         let (net, sys, ping) = (NetMonitor::new(), SysSnap::default(), PingState::default());
-        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[] };
+        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None };
         let has = |s: &Settings| {
             let rect = Rect::from_min_size(Pos2::ZERO, size(s, &d));
             hover_areas(rect, s, &d).iter().any(|(h, _)| *h == Hover::Servers)
@@ -1268,11 +1577,11 @@ mod tests {
         let (net, ping) = (NetMonitor::new(), PingState::default());
         let (bare, full) = (SysSnap::default(), sys_with_everything());
         let s = Settings::default();
-        let rows = |sys: &SysSnap| line_items(&show(&s, &Data { net: &net, sys, ping: &ping, mons: &[] }));
+        let rows = |sys: &SysSnap| line_items(&show(&s, &Data { net: &net, sys, ping: &ping, mons: &[], audio: None }));
         assert!(!rows(&bare).iter().any(|i| matches!(i, Item::Disk(_))) && !rows(&bare).contains(&Item::Battery));
         assert!(rows(&full).iter().any(|i| matches!(i, Item::Disk(_))) && rows(&full).contains(&Item::Battery));
         let off = Settings { show_disk: false, show_battery: false, ..Settings::default() };
-        let hidden = line_items(&show(&off, &Data { net: &net, sys: &full, ping: &ping, mons: &[] }));
+        let hidden = line_items(&show(&off, &Data { net: &net, sys: &full, ping: &ping, mons: &[], audio: None }));
         assert!(!hidden.iter().any(|i| matches!(i, Item::Disk(_))) && !hidden.contains(&Item::Battery));
     }
 

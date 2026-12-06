@@ -29,6 +29,8 @@ pub struct Program {
     pub volume: f32,
     pub muted: bool,
     pub peak: f32,
+    /// Heard lately (see `mark_playing`); the widget lists only these.
+    pub playing: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -99,11 +101,69 @@ pub fn group(sessions: &[Session]) -> Vec<Program> {
                 p.muted &= s.muted;
                 p.peak = p.peak.max(s.peak);
             }
-            None => out.push(Program { key: k, name: name(s), volume: s.volume, muted: s.muted, peak: s.peak }),
+            None => out.push(Program { key: k, name: name(s), volume: s.volume, muted: s.muted, peak: s.peak, playing: false }),
         }
     }
     out.sort_by_key(|p| (p.key == SYSTEM, p.name.to_lowercase()));
     out
+}
+
+/// A program counts as playing this long after it was last heard.
+pub const HEARD_FOR: Duration = Duration::from_secs(10);
+/// Volume change for one notch of the mouse wheel, as in Windows.
+pub const WHEEL_STEP: f32 = 0.02;
+
+/// Marks the programs heard within `HEARD_FOR`, keeping when each was last
+/// heard in `heard`. A muted program that was heard stays marked, so it can
+/// be unmuted from the widget. The system sounds never count.
+pub fn mark_playing(programs: &mut [Program], heard: &mut std::collections::HashMap<String, Instant>, now: Instant) {
+    for p in programs.iter_mut() {
+        if p.key == SYSTEM {
+            continue;
+        }
+        if p.peak > 0.001 || (p.muted && heard.contains_key(&p.key)) {
+            heard.insert(p.key.clone(), now);
+        }
+    }
+    heard.retain(|_, at| now.saturating_duration_since(*at) < HEARD_FOR);
+    for p in programs.iter_mut() {
+        p.playing = p.key != SYSTEM && heard.contains_key(&p.key);
+    }
+}
+
+/// The volume after the mouse wheel turned by `delta` points (up is positive).
+pub fn wheel(volume: f32, delta: f32) -> f32 {
+    // egui turns one notch into 50 points
+    let notches = (delta / 50.0).round();
+    let notches = if notches == 0.0 && delta != 0.0 { delta.signum() } else { notches };
+    level(volume + notches * WHEEL_STEP)
+}
+
+/// "Headphones" for "Headphones (EDIFIER R1280DB)".
+pub fn short_device(name: &str) -> &str {
+    name.split(" (").next().unwrap_or(name).trim()
+}
+
+/// What a row of the widget controls.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Master,
+    Program(String),
+}
+
+impl Target {
+    pub fn volume(&self, v: f32) -> Cmd {
+        match self {
+            Target::Master => Cmd::Master(v),
+            Target::Program(k) => Cmd::Volume(k.clone(), v),
+        }
+    }
+    pub fn mute(&self, m: bool) -> Cmd {
+        match self {
+            Target::Master => Cmd::MasterMute(m),
+            Target::Program(k) => Cmd::Mute(k.clone(), m),
+        }
+    }
 }
 
 impl View {
@@ -231,6 +291,7 @@ mod win {
         let devices: Option<IMMDeviceEnumerator> = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok();
         let mut device: Option<Device> = None;
         let mut scanned: Option<Instant> = None;
+        let mut heard = std::collections::HashMap::new();
         loop {
             let active = asked.lock().map(|a| a.elapsed() < IDLE_AFTER).unwrap_or(false);
             match rx.recv_timeout(if active { TICK } else { IDLE_AFTER }) {
@@ -252,10 +313,11 @@ mod win {
                 device = devices.as_ref().and_then(|e| unsafe { scan(e) }.ok());
                 scanned = Some(Instant::now());
             }
-            let reading = match &device {
+            let mut reading = match &device {
                 Some(d) => read(d),
                 None => View { ready: true, no_device: true, ..View::default() },
             };
+            mark_playing(&mut reading.programs, &mut heard, Instant::now());
             if let Ok(mut v) = view.lock() {
                 *v = reading;
             }
@@ -448,6 +510,75 @@ mod tests {
         let v = group(&[sys, session(1, "zoom.exe", 1.0), session(2, "Discord.exe", 1.0), session(3, "chrome.exe", 1.0)]);
         let keys: Vec<&str> = v.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(keys, ["chrome.exe", "discord.exe", "zoom.exe", SYSTEM]);
+    }
+
+    fn program(key: &str, peak: f32, muted: bool) -> Program {
+        Program { key: key.into(), name: key.into(), volume: 1.0, muted, peak, playing: false }
+    }
+
+    #[test]
+    fn a_program_counts_as_playing_for_a_while_after_it_was_heard() {
+        let mut heard = std::collections::HashMap::new();
+        let t0 = Instant::now();
+        let mut v = [program("chrome.exe", 0.3, false), program("discord.exe", 0.0, false)];
+        mark_playing(&mut v, &mut heard, t0);
+        assert!(v[0].playing && !v[1].playing);
+        // quiet now, but heard 5 s ago
+        let mut v = [program("chrome.exe", 0.0, false)];
+        mark_playing(&mut v, &mut heard, t0 + Duration::from_secs(5));
+        assert!(v[0].playing);
+        mark_playing(&mut v, &mut heard, t0 + HEARD_FOR + Duration::from_secs(1));
+        assert!(!v[0].playing);
+        assert!(heard.is_empty(), "forgotten once it no longer counts");
+    }
+
+    #[test]
+    fn a_muted_program_that_was_heard_stays_listed() {
+        let mut heard = std::collections::HashMap::new();
+        let t0 = Instant::now();
+        mark_playing(&mut [program("game.exe", 0.4, false)], &mut heard, t0);
+        let mut v = [program("game.exe", 0.0, true)];
+        mark_playing(&mut v, &mut heard, t0 + HEARD_FOR * 3);
+        assert!(v[0].playing);
+        // muted but never heard: not listed
+        let mut v = [program("other.exe", 0.0, true)];
+        mark_playing(&mut v, &mut heard, t0);
+        assert!(!v[0].playing);
+    }
+
+    #[test]
+    fn the_system_sounds_never_count_as_playing() {
+        let mut v = [program(SYSTEM, 0.9, false)];
+        mark_playing(&mut v, &mut std::collections::HashMap::new(), Instant::now());
+        assert!(!v[0].playing);
+    }
+
+    #[test]
+    fn a_wheel_notch_moves_the_volume_two_percent() {
+        // a notch is 50 points in egui; a touchpad sends small amounts
+        assert!((wheel(0.5, 50.0) - 0.52).abs() < 1e-6);
+        assert!((wheel(0.5, -50.0) - 0.48).abs() < 1e-6);
+        assert!((wheel(0.5, -150.0) - 0.44).abs() < 1e-6);
+        assert!((wheel(0.5, 3.0) - 0.52).abs() < 1e-6);
+        assert_eq!(wheel(0.5, 0.0), 0.5);
+        assert_eq!(wheel(0.99, 50.0), 1.0);
+        assert_eq!(wheel(0.01, -50.0), 0.0);
+    }
+
+    #[test]
+    fn a_device_is_called_by_the_first_part_of_its_name() {
+        assert_eq!(short_device("Headphones (EDIFIER R1280DB)"), "Headphones");
+        assert_eq!(short_device("Speakers"), "Speakers");
+        assert_eq!(short_device(""), "");
+    }
+
+    #[test]
+    fn a_row_sends_the_change_for_what_it_controls() {
+        assert_eq!(Target::Master.volume(0.3), Cmd::Master(0.3));
+        assert_eq!(Target::Master.mute(true), Cmd::MasterMute(true));
+        let p = Target::Program("chrome.exe".into());
+        assert_eq!(p.volume(0.3), Cmd::Volume("chrome.exe".into(), 0.3));
+        assert_eq!(p.mute(false), Cmd::Mute("chrome.exe".into(), false));
     }
 
     #[test]

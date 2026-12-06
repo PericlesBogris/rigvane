@@ -267,6 +267,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Windows notifications for temperatures and connection.", "Sıcaklıklar ve bağlantı için Windows bildirimleri."),
     ("Write", "Yazma"),
     ("You have the latest version", "En son sürümü kullanıyorsunuz"),
+    ("Your device's volume and the programs playing now. The mouse wheel on a row changes its volume, a click on the speaker mutes it, a click on the bar sets it.", "Aygıtının ses düzeyi ve şu anda ses çalan programlar. Bir satırın üzerinde fare tekerleği ses düzeyini değiştirir, hoparlöre tıklamak sesi kapatır, çubuğa tıklamak ses düzeyini ayarlar."),
     ("Your own colours", "Kendi renkleriniz"),
     ("Your system", "Sisteminiz"),
     ("avg", "ort."),
