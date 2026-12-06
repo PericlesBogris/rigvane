@@ -104,6 +104,8 @@ struct App {
     panel_focus_asks: u8,
     /// The panel window's points per pixel, once it has been shown.
     panel_ppp: Option<f32>,
+    /// The height the panel's content asked for in its last frame.
+    panel_want: Option<f32>,
     /// When the panel last closed because it lost the focus: the dock click
     /// that took it should not open it again at once.
     panel_closed_at: Option<Instant>,
@@ -112,6 +114,9 @@ struct App {
     swallow_speaker_click: Option<Instant>,
     /// The speaker's tooltip, in the language it was made in.
     vol_tip: &'static str,
+    /// Until when to look for Windows' entry of a new speaker, to show it on
+    /// the taskbar rather than among the hidden icons.
+    promote_until: Option<Instant>,
     /// Set when the "Rigvane volume" shortcut asks for the panel.
     open_mixer: Arc<std::sync::atomic::AtomicBool>,
     // ping / monitors / updates / alerts
@@ -340,9 +345,11 @@ impl App {
             panel_opened_at: Instant::now(),
             panel_focus_asks: 0,
             panel_ppp: None,
+            panel_want: None,
             panel_closed_at: None,
             swallow_speaker_click: None,
             vol_tip: "",
+            promote_until: None,
             open_mixer,
             s,
         }
@@ -365,6 +372,7 @@ impl App {
         self.panel_opened_at = Instant::now();
         self.panel_focus_asks = 0;
         self.panel_ppp = None;
+        self.panel_want = None;
     }
 
     fn close_panel(&mut self) {
@@ -402,7 +410,10 @@ impl App {
     fn show_panel(&mut self, ctx: &egui::Context) {
         let Some(at) = self.panel else { return };
         let programs = self.audio_view.as_ref().map(|v| v.programs.len()).unwrap_or(0);
-        let size = egui::vec2(tray_mixer::PANEL_W, tray_mixer::panel_height(programs));
+        // what the content asked for, up to about 8 programs (then it scrolls);
+        // the first frame guesses
+        let height = self.panel_want.map_or(tray_mixer::panel_height(programs), |h| h.min(tray_mixer::panel_height(8)).ceil());
+        let size = egui::vec2(tray_mixer::PANEL_W, height);
         // all in the pixels of the monitor it opens on, which may not be the widget's
         let c = at.center();
         let mon = tray_mixer::monitor_at([c.x as i32, c.y as i32]).unwrap_or(tray_mixer::Monitor {
@@ -423,7 +434,7 @@ impl App {
                 _ => false,
             };
         let mut act = ui::PanelAction::None;
-        let (mut esc, mut focused, mut panel_ppp) = (false, None, None);
+        let (mut esc, mut focused, mut panel_ppp, mut want) = (false, None, None, None);
         let id = ViewportId::from_hash_of("rigvane-mixer");
         ctx.show_viewport_immediate(
             id,
@@ -438,12 +449,20 @@ impl App {
                 .with_position(pos)
                 .with_icon(tray_mixer::window_icon()),
             |ui, _class| {
-                act = ui::mixer_panel(ui, view.as_ref());
-                (esc, focused) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.viewport().focused));
+                // egui may run this twice in one frame, and only the first run
+                // sees the click: keep what any run did
+                let (a, w) = ui::mixer_panel(ui, view.as_ref());
+                if !matches!(a, ui::PanelAction::None) {
+                    act = a;
+                }
+                want = Some(w);
+                let (e, f) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.viewport().focused));
+                (esc, focused) = (esc || e, f);
                 panel_ppp = Some(ui.ctx().pixels_per_point());
             },
         );
         self.panel_ppp = panel_ppp.or(self.panel_ppp);
+        self.panel_want = want.or(self.panel_want);
         if ask {
             self.panel_focus_asks += 1;
             ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
@@ -492,6 +511,7 @@ impl App {
                 let icon = tray_icon::Icon::from_rgba(icon, 32, 32).ok();
                 self.vol_tip = panel_title();
                 self.vol_tray = icon.and_then(|icon| TrayIconBuilder::new().with_tooltip(self.vol_tip).with_icon(icon).build().ok());
+                self.promote_until = self.vol_tray.is_some().then(|| Instant::now() + Duration::from_secs(15));
             }
             (false, true) => self.vol_tray = None,
             (true, true) => {
@@ -884,6 +904,13 @@ impl eframe::App for App {
         if self.last_dock_check.elapsed() >= Duration::from_millis(300) {
             self.last_dock_check = Instant::now();
             platform::hide_from_docks(self.panel.is_some().then(panel_title));
+            if let Some(until) = self.promote_until {
+                let tips: Vec<&str> = i18n::Lang::ALL.iter().map(|l| i18n::pick(*l, "Volume mixer", "Μίκτης έντασης")).collect();
+                let found = std::env::current_exe().is_ok_and(|exe| tray_mixer::promote_speaker(&exe, &tips));
+                if found || Instant::now() > until {
+                    self.promote_until = None;
+                }
+            }
             settings::SYSTEM_LIGHT.store(platform::system_light(), std::sync::atomic::Ordering::Relaxed);
         }
         let interval = Duration::from_millis(self.s.interval_ms);

@@ -77,12 +77,66 @@ pub fn monitor_at(_px: [i32; 2]) -> Option<Monitor> {
     None
 }
 
+/// What Windows 11 remembers about one tray icon, under
+/// HKCU\Control Panel\NotifyIconSettings: whose it is, the tooltip it first
+/// had, and whether it shows on the taskbar (Settings > Personalization >
+/// Taskbar > Other system tray icons). No value means nobody chose yet.
+#[derive(Debug)]
+pub struct IconEntry {
+    pub path: String,
+    pub tip: String,
+    pub promoted: Option<u32>,
+}
+
+/// The entry is this exe's speaker (by its tooltip, in any language) and
+/// nobody has chosen whether it shows: then it should, as it is only there to
+/// be clicked. A choice the user made in Windows' settings stays.
+pub fn should_promote(e: &IconEntry, exe: &Path, tips: &[&str]) -> bool {
+    e.promoted.is_none() && is_speaker(e, exe, tips)
+}
+
+/// The entry is this exe's speaker (Windows may write the path in other case).
+fn is_speaker(e: &IconEntry, exe: &Path, tips: &[&str]) -> bool {
+    e.path.to_lowercase() == exe.to_string_lossy().to_lowercase() && tips.contains(&e.tip.as_str())
+}
+
+/// Show this exe's speaker on the taskbar instead of among the hidden icons,
+/// when nobody chose for it. True once its entry was found (Windows writes it
+/// a moment after the icon appears).
+#[cfg(windows)]
+pub fn promote_speaker(exe: &Path, tips: &[&str]) -> bool {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
+    use winreg::RegKey;
+    let Ok(all) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(r"Control Panel\NotifyIconSettings", KEY_READ) else {
+        return false;
+    };
+    let mut found = false;
+    for name in all.enum_keys().flatten() {
+        let Ok(key) = all.open_subkey_with_flags(&name, KEY_READ | KEY_SET_VALUE) else { continue };
+        let e = IconEntry {
+            path: key.get_value("ExecutablePath").unwrap_or_default(),
+            tip: key.get_value("InitialTooltip").unwrap_or_default(),
+            promoted: key.get_value("IsPromoted").ok(),
+        };
+        if should_promote(&e, exe, tips) {
+            let _ = key.set_value("IsPromoted", &1u32);
+        }
+        found |= is_speaker(&e, exe, tips);
+    }
+    found
+}
+
+#[cfg(not(windows))]
+pub fn promote_speaker(_exe: &Path, _tips: &[&str]) -> bool {
+    true
+}
+
 /// The panel's height for a number of program rows: the device, then the
 /// programs, up to 8 before it scrolls.
 pub fn panel_height(programs: usize) -> f32 {
     const HEAD: f32 = 46.0;
     const GROUP: f32 = 30.0;
-    const ROW: f32 = 50.0;
+    const ROW: f32 = 66.0;
     HEAD + GROUP + ROW + GROUP + ROW * programs.clamp(1, 8) as f32 + 14.0
 }
 
@@ -369,6 +423,24 @@ mod tests {
         let (pos, size) = place(icon, vec2(PANEL_W, panel_height(8)), work, 1.5);
         assert_eq!(size.y, 450.0 - 2.0 * PANEL_GAP);
         assert_eq!(pos.y, PANEL_GAP * 1.5);
+    }
+
+    #[test]
+    fn only_our_speaker_is_shown_and_only_if_nobody_chose_yet() {
+        let exe = Path::new(r"C:\Users\x\AppData\Local\Programs\Rigvane\Rigvane.exe");
+        let tips = ["Volume mixer", "Μίκτης έντασης"];
+        let entry = |path: &str, tip: &str, promoted: Option<u32>| IconEntry { path: path.into(), tip: tip.into(), promoted };
+        let ours = r"C:\Users\x\AppData\Local\Programs\Rigvane\Rigvane.exe";
+        assert!(should_promote(&entry(ours, "Volume mixer", None), exe, &tips));
+        // in another language, and Windows' own path casing
+        assert!(should_promote(&entry(&ours.to_lowercase(), "Μίκτης έντασης", None), exe, &tips));
+        // Rigvane's main icon, another copy of Rigvane, another program
+        assert!(!should_promote(&entry(ours, "Rigvane", None), exe, &tips));
+        assert!(!should_promote(&entry(r"D:\Tools\Rigvane.exe", "Volume mixer", None), exe, &tips));
+        assert!(!should_promote(&entry(r"C:\Program Files\EarTrumpet\EarTrumpet.exe", "Volume mixer", None), exe, &tips));
+        // the user hid it (0) or it is shown already (1): leave it
+        assert!(!should_promote(&entry(ours, "Volume mixer", Some(0)), exe, &tips));
+        assert!(!should_promote(&entry(ours, "Volume mixer", Some(1)), exe, &tips));
     }
 
     #[test]

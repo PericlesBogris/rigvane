@@ -1641,8 +1641,10 @@ pub enum PanelAction {
 }
 
 /// The small mixer panel the tray's speaker and the dock shortcut open.
-pub fn mixer_panel(ui: &mut Ui, view: Option<&crate::audio::View>) -> PanelAction {
+/// Also gives the height its content needs, so the window can fit it.
+pub fn mixer_panel(ui: &mut Ui, view: Option<&crate::audio::View>) -> (PanelAction, f32) {
     let mut out = PanelAction::None;
+    let mut want = 0.0;
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
     let full = ui.max_rect();
     ui.painter().rect(full, CornerRadius::ZERO, BG, Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
@@ -1658,17 +1660,23 @@ pub fn mixer_panel(ui: &mut Ui, view: Option<&crate::audio::View>) -> PanelActio
             });
         });
         match view.filter(|v| v.ready) {
-            None => note(ui, ic::INFO, SUB, t("Reading the sound settings…", "Διαβάζονται οι ρυθμίσεις ήχου…")),
+            None => {
+                note(ui, ic::INFO, SUB, t("Reading the sound settings…", "Διαβάζονται οι ρυθμίσεις ήχου…"));
+                want = ui.min_rect().bottom() - full.top();
+            }
             Some(v) => {
-                egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                let head = ui.min_rect().bottom() - full.top();
+                let list = egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                     if let Some(cmd) = mixer_list(ui, v, 130.0) {
                         out = PanelAction::Audio(cmd);
                     }
                 });
+                want = head + ui.spacing().item_spacing.y + list.content_size.y;
             }
         }
     });
-    out
+    // the frame's bottom margin and the border
+    (out, want + 10.0 + 2.0)
 }
 
 /// A name, a mute button and a volume slider with the level under it.
@@ -1694,7 +1702,9 @@ fn mixer_row(ui: &mut Ui, id: &str, name: &str, volume: f32, muted: bool, peak: 
                 ui.spacing_mut().slider_width = width;
                 let mut pct = volume * 100.0;
                 let r = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).step_by(1.0).trailing_fill(true).custom_formatter(|x, _| format!("{x:.0}%")));
-                if r.changed() {
+                // the slider snaps what Windows reports (0.2500001) to a whole
+                // percent and calls that a change: only a real move is one
+                if r.changed() && (pct - volume * 100.0).abs() >= 0.5 {
                     out.0 = Some(pct / 100.0);
                 }
                 // the level, as a thin bar under the slider
@@ -1854,4 +1864,28 @@ pub fn settings_ui(ui: &mut Ui, s: &mut Settings, live: &Live, page: &mut Page) 
     });
 
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One frame of a mixer row: the volume it would set, if any.
+    fn row_frame(volume: f32) -> Option<f32> {
+        let ctx = egui::Context::default();
+        let mut out = None;
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+            out = mixer_row(ui, "row", "Game", volume, false, 0.0, 100.0).0;
+        });
+        frame.textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn a_volume_nobody_touched_is_not_sent_back() {
+        // what Windows hands back is rarely a whole percent
+        for v in [0.25, 0.2500001, 0.149999, 0.58, 0.0, 1.0, 0.123] {
+            assert_eq!(row_frame(v), None, "volume {v}");
+        }
+    }
 }
