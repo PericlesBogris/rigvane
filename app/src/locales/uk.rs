@@ -316,4 +316,12 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("While a full-screen game is in front: frames per second and the 1% low (the slowest 1% of frames). Needs Rigvane Sensor, below.", "Поки повноекранна гра на передньому плані: кадри за секунду та 1% low (найповільніший 1% кадрів). Потрібен Rigvane Sensor, нижче."),
     ("not run yet", "ще не запускався"),
     ("The test server turned the test down, usually after several tests in a short time. Try again in a few minutes.", "Тестовий сервер відхилив тест — зазвичай після кількох тестів поспіль. Спробуйте ще раз за кілька хвилин."),
+    ("Tray and docks", "Трей і доки"),
+    ("Volume icon in the tray", "Значок гучності в треї"),
+    ("A speaker next to Rigvane's icon. A click on it opens this mixer in a small panel.", "Динамік поруч зі значком Rigvane. Клацання по ньому відкриває цей мікшер у невеликій панелі."),
+    ("Shortcut for a dock", "Ярлик для дока"),
+    ("Drag it onto a dock, the desktop or a folder. A click on it opens the mixer.", "Перетягніть його на док, робочий стіл або в папку. Клацання по ньому відкриває мікшер."),
+    ("Save to desktop", "Зберегти на робочий стіл"),
+    ("Rigvane volume", "Гучність Rigvane"),
+    ("The shortcut could not be created.", "Не вдалося створити ярлик."),
 ];

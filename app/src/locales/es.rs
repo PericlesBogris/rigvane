@@ -316,4 +316,12 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("While a full-screen game is in front: frames per second and the 1% low (the slowest 1% of frames). Needs Rigvane Sensor, below.", "Mientras un juego a pantalla completa está delante: fotogramas por segundo y el 1 % low (el 1 % de fotogramas más lentos). Necesita Rigvane Sensor, abajo."),
     ("not run yet", "aún no realizado"),
     ("The test server turned the test down, usually after several tests in a short time. Try again in a few minutes.", "El servidor de prueba rechazó la prueba, normalmente tras varias pruebas en poco tiempo. Vuelve a intentarlo en unos minutos."),
+    ("Tray and docks", "Bandeja y docks"),
+    ("Volume icon in the tray", "Icono de volumen en la bandeja"),
+    ("A speaker next to Rigvane's icon. A click on it opens this mixer in a small panel.", "Un altavoz junto al icono de Rigvane. Un clic en él abre este mezclador en un panel pequeño."),
+    ("Shortcut for a dock", "Acceso directo para un dock"),
+    ("Drag it onto a dock, the desktop or a folder. A click on it opens the mixer.", "Arrástralo a un dock, al escritorio o a una carpeta. Un clic en él abre el mezclador."),
+    ("Save to desktop", "Guardar en el escritorio"),
+    ("Rigvane volume", "Volumen de Rigvane"),
+    ("The shortcut could not be created.", "No se pudo crear el acceso directo."),
 ];

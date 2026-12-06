@@ -22,6 +22,7 @@ mod speedtest;
 mod settings;
 mod ssl;
 mod sys;
+mod tray_mixer;
 mod ui;
 
 use std::sync::{Arc, Mutex};
@@ -92,6 +93,27 @@ struct App {
     mixer: Option<audio::Mixer>,
     /// Its reading for this frame, while the widget or the settings show it.
     audio_view: Option<audio::View>,
+    /// The speaker in the tray, while the setting is on.
+    vol_tray: Option<TrayIcon>,
+    /// The mixer panel is open, placed for a click on this rect (screen pixels).
+    panel: Option<egui::Rect>,
+    /// The panel has had the focus since it opened (losing it then closes it).
+    panel_focused: bool,
+    /// When the panel opened, and how often it asked for the focus since.
+    panel_opened_at: Instant,
+    panel_focus_asks: u8,
+    /// The panel window's points per pixel, once it has been shown.
+    panel_ppp: Option<f32>,
+    /// When the panel last closed because it lost the focus: the dock click
+    /// that took it should not open it again at once.
+    panel_closed_at: Option<Instant>,
+    /// The panel lost the focus to a press on the speaker: the click that
+    /// press ends closed it, so it should not open it again.
+    swallow_speaker_click: Option<Instant>,
+    /// The speaker's tooltip, in the language it was made in.
+    vol_tip: &'static str,
+    /// Set when the "Rigvane volume" shortcut asks for the panel.
+    open_mixer: Arc<std::sync::atomic::AtomicBool>,
     // ping / monitors / updates / alerts
     ping_target: Arc<Mutex<String>>,
     ping: Arc<Mutex<probe::PingState>>,
@@ -203,7 +225,11 @@ fn build_tray() -> Option<Tray> {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, demo: Option<demo::Demo>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, demo: Option<demo::Demo>, open_mixer: bool) -> Self {
+        let open_mixer = Arc::new(std::sync::atomic::AtomicBool::new(open_mixer));
+        if demo.is_none() {
+            tray_mixer::listen(cc.egui_ctx.clone(), open_mixer.clone());
+        }
         install_fonts(&cc.egui_ctx);
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         cc.egui_ctx.all_styles_mut(|st| {
@@ -308,8 +334,185 @@ impl App {
             page: demo.and_then(|d| d.page).unwrap_or_default(),
             mixer: demo.map(|_| audio::Mixer::demo(demo::audio())),
             audio_view: None,
+            vol_tray: None,
+            panel: None,
+            panel_focused: false,
+            panel_opened_at: Instant::now(),
+            panel_focus_asks: 0,
+            panel_ppp: None,
+            panel_closed_at: None,
+            swallow_speaker_click: None,
+            vol_tip: "",
+            open_mixer,
             s,
         }
+    }
+
+    /// Open the mixer panel for a click on `at` (screen pixels), or at the pointer.
+    fn open_panel(&mut self, at: Option<egui::Rect>) {
+        if self.panel.is_some() {
+            return;
+        }
+        let at = at
+            .or_else(|| tray_mixer::cursor_px().map(|[x, y]| egui::Rect::from_center_size(egui::pos2(x as f32, y as f32), egui::Vec2::splat(1.0))))
+            // no pointer either: the primary monitor's tray corner
+            .unwrap_or_else(|| {
+                let work = tray_mixer::monitor_at([0, 0]).map(|m| m.work).unwrap_or(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1040.0)));
+                egui::Rect::from_center_size(work.right_bottom(), egui::Vec2::splat(1.0))
+            });
+        self.panel = Some(at);
+        self.panel_focused = false;
+        self.panel_opened_at = Instant::now();
+        self.panel_focus_asks = 0;
+        self.panel_ppp = None;
+    }
+
+    fn close_panel(&mut self) {
+        self.panel = None;
+    }
+
+    /// The tray's speaker was clicked: open the panel there, or close it.
+    fn click_speaker(&mut self, icon: tray_icon::Rect) {
+        if self.panel.is_some() {
+            self.close_panel();
+            return;
+        }
+        // the press of this click took the open panel's focus and closed it
+        if self.swallow_speaker_click.take().is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+            return;
+        }
+        let r = egui::Rect::from_min_size(
+            egui::pos2(icon.position.x as f32, icon.position.y as f32),
+            egui::vec2(icon.size.width as f32, icon.size.height as f32),
+        );
+        self.open_panel(Some(r));
+    }
+
+    /// The "Rigvane volume" shortcut was started: open the panel, or close it.
+    fn shortcut_mixer(&mut self) {
+        if self.panel.is_some() {
+            self.close_panel();
+        } else if !self.panel_closed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
+            // (a dock click that just took the panel's focus closed it: done)
+            self.open_panel(None);
+        }
+    }
+
+    /// The mixer panel, while open: closes on Esc, or when it loses the focus.
+    fn show_panel(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.panel else { return };
+        let programs = self.audio_view.as_ref().map(|v| v.programs.len()).unwrap_or(0);
+        let size = egui::vec2(tray_mixer::PANEL_W, tray_mixer::panel_height(programs));
+        // all in the pixels of the monitor it opens on, which may not be the widget's
+        let c = at.center();
+        let mon = tray_mixer::monitor_at([c.x as i32, c.y as i32]).unwrap_or(tray_mixer::Monitor {
+            work: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1040.0)),
+            scale: 1.0,
+        });
+        let (pos_px, size) = tray_mixer::place(at, size, mon.work, mon.scale);
+        // egui turns points back into pixels with the panel window's own scale:
+        // until it has one, the scale of the primary monitor, where it is made
+        let ppp = self.panel_ppp.unwrap_or_else(|| tray_mixer::monitor_at([0, 0]).map_or(1.0, |m| m.scale) * ctx.zoom_factor());
+        let pos = (pos_px.to_vec2() / ppp).to_pos2();
+        let view = self.audio_view.clone();
+        // ask for the focus when it opens, and once more a moment later
+        let ask = !self.panel_focused
+            && match self.panel_focus_asks {
+                0 => true,
+                1 => self.panel_opened_at.elapsed() > Duration::from_millis(300),
+                _ => false,
+            };
+        let mut act = ui::PanelAction::None;
+        let (mut esc, mut focused, mut panel_ppp) = (false, None, None);
+        let id = ViewportId::from_hash_of("rigvane-mixer");
+        ctx.show_viewport_immediate(
+            id,
+            ViewportBuilder::default()
+                .with_title(panel_title())
+                .with_decorations(false)
+                .with_resizable(false)
+                .with_taskbar(false)
+                .with_always_on_top()
+                .with_active(true)
+                .with_inner_size(size)
+                .with_position(pos)
+                .with_icon(tray_mixer::window_icon()),
+            |ui, _class| {
+                act = ui::mixer_panel(ui, view.as_ref());
+                (esc, focused) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.viewport().focused));
+                panel_ppp = Some(ui.ctx().pixels_per_point());
+            },
+        );
+        self.panel_ppp = panel_ppp.or(self.panel_ppp);
+        if ask {
+            self.panel_focus_asks += 1;
+            ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+        }
+        let mut close = esc;
+        match focused {
+            Some(true) => self.panel_focused = true,
+            Some(false) if self.panel_focused => {
+                close = true;
+                self.panel_closed_at = Some(Instant::now());
+                // lost to a press on the speaker: its click is the closing one
+                let on_speaker = self.vol_tray.as_ref().and_then(|v| v.rect()).zip(tray_mixer::cursor_px()).is_some_and(|(r, [x, y])| {
+                    let (x, y) = (x as f64, y as f64);
+                    x >= r.position.x && y >= r.position.y && x < r.position.x + r.size.width as f64 && y < r.position.y + r.size.height as f64
+                });
+                if on_speaker {
+                    self.swallow_speaker_click = Some(Instant::now());
+                }
+            }
+            _ => {}
+        }
+        match act {
+            ui::PanelAction::Audio(cmd) => {
+                if let Some(m) = &self.mixer {
+                    m.send(cmd);
+                }
+            }
+            ui::PanelAction::OpenSettings => {
+                close = true;
+                self.show_settings = true;
+                self.focus_settings = true;
+                self.page = ui::Page::Sound;
+            }
+            ui::PanelAction::None => {}
+        }
+        if close {
+            self.close_panel();
+        }
+    }
+
+    /// Keep the tray's speaker in step with the setting.
+    fn sync_speaker(&mut self) {
+        match (self.s.tray_volume, self.vol_tray.is_some()) {
+            (true, false) => {
+                let icon = tray_mixer::volume_rgba(32);
+                let icon = tray_icon::Icon::from_rgba(icon, 32, 32).ok();
+                self.vol_tip = panel_title();
+                self.vol_tray = icon.and_then(|icon| TrayIconBuilder::new().with_tooltip(self.vol_tip).with_icon(icon).build().ok());
+            }
+            (false, true) => self.vol_tray = None,
+            (true, true) => {
+                if self.vol_tip != panel_title() {
+                    self.vol_tip = panel_title();
+                    if let Some(v) = &self.vol_tray {
+                        let _ = v.set_tooltip(Some(self.vol_tip));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The "Rigvane volume" shortcut, written fresh so it points at this exe.
+    fn shortcut(&self, dir: Option<std::path::PathBuf>) -> Result<std::path::PathBuf, String> {
+        let dir = dir.ok_or("no folder")?;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let lnk = tray_mixer::shortcut_path(&dir);
+        tray_mixer::create_shortcut(&lnk, &exe)?;
+        Ok(lnk)
     }
 
     /// The monitor's work area (without the taskbar), in points.
@@ -404,7 +607,17 @@ impl App {
                 }
             }
         }
+        // (no tray at all in the demo)
+        if self.tray.is_some() {
+            self.sync_speaker();
+        }
+        if self.open_mixer.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.shortcut_mixer();
+        }
         let Some(tray) = &self.tray else { return };
+        let main_id = tray.icon.id().clone();
+        let speaker_id = self.vol_tray.as_ref().map(|v| v.id().clone());
+        let mut speaker_click = None;
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             if ev.id == tray.settings_id {
                 self.show_settings = true;
@@ -433,6 +646,11 @@ impl App {
         }
         while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
             match ev {
+                TrayIconEvent::Click { id, rect, button: MouseButton::Left, button_state: MouseButtonState::Up, .. } if Some(&id) == speaker_id.as_ref() => {
+                    speaker_click = Some(rect);
+                }
+                // the speaker's other clicks, and anything not from the main icon
+                TrayIconEvent::Click { id, .. } if id != main_id => {}
                 // Left click opens / closes the settings window.
                 TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
                     self.show_settings = !self.show_settings;
@@ -478,9 +696,12 @@ impl App {
             }
             let _ = tray.icon.set_tooltip(Some(tip));
         }
+        if let Some(rect) = speaker_click {
+            self.click_speaker(rect);
+        }
         // ui() isn't called while the overlay is hidden; keep it running if
-        // the settings window is open so that window stays alive.
-        if self.s.hidden && self.show_settings {
+        // the settings window or the mixer panel is open so it stays alive.
+        if self.s.hidden && (self.show_settings || self.panel.is_some()) {
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
         // While hidden, ui() isn't called, so un-hide from here.
@@ -647,6 +868,11 @@ fn cpu_supported() -> bool {
     false
 }
 
+/// The mixer panel's title, also the speaker's tooltip.
+fn panel_title() -> &'static str {
+    t("Volume mixer", "Μίκτης έντασης")
+}
+
 /// "Above the limit of N°C."
 fn over_limit(lim: f32) -> String {
     t("Above the {n}°C limit.", "Πάνω από το όριο των {n}°C.").replace("{n}", &format!("{lim:.0}"))
@@ -657,7 +883,7 @@ impl eframe::App for App {
         self.poll_tray(ctx);
         if self.last_dock_check.elapsed() >= Duration::from_millis(300) {
             self.last_dock_check = Instant::now();
-            platform::hide_from_docks();
+            platform::hide_from_docks(self.panel.is_some().then(panel_title));
             settings::SYSTEM_LIGHT.store(platform::system_light(), std::sync::atomic::Ordering::Relaxed);
         }
         let interval = Duration::from_millis(self.s.interval_ms);
@@ -711,14 +937,17 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.s.hidden = true;
         }
-        // The mixer reads only while something shows it: the widget or its settings page.
+        // The mixer reads only while something shows it: the widget, its settings page or the panel.
         let on_page = self.show_settings && self.page == ui::Page::Sound;
         let on_widget = self.s.show_sound && !self.s.hidden;
-        if (on_page || on_widget) && self.mixer.is_none() {
+        let shown = on_page || on_widget || self.panel.is_some();
+        if shown && self.mixer.is_none() {
             self.mixer = Some(audio::Mixer::start());
         }
-        self.audio_view = self.mixer.as_ref().filter(|_| on_page || on_widget).map(|m| m.view());
+        self.audio_view = self.mixer.as_ref().filter(|_| shown).map(|m| m.view());
         self.apply_window(&ctx);
+
+        self.show_panel(&ctx);
 
         // ----- overlay -----
         let rect = ui.max_rect();
@@ -960,6 +1189,21 @@ impl eframe::App for App {
                 ui::Action::SpeedTest => {
                     speedtest::start(&self.speed);
                 }
+                ui::Action::DragShortcut => {
+                    let dir = eframe::storage_dir("Rigvane").and_then(|d| d.parent().map(|p| p.to_path_buf()));
+                    match self.shortcut(dir) {
+                        Ok(lnk) => {
+                            if let Err(e) = tray_mixer::drag_file(&lnk) {
+                                notify::toast("Rigvane", &format!("{} {e}", t("The shortcut could not be created.", "Δεν ήταν δυνατή η δημιουργία της συντόμευσης.")));
+                            }
+                        }
+                        Err(e) => notify::toast("Rigvane", &format!("{} {e}", t("The shortcut could not be created.", "Δεν ήταν δυνατή η δημιουργία της συντόμευσης."))),
+                    }
+                }
+                ui::Action::SaveShortcutToDesktop => match self.shortcut(tray_mixer::desktop_dir()) {
+                    Ok(lnk) => tray_mixer::reveal(&lnk),
+                    Err(e) => notify::toast("Rigvane", &format!("{} {e}", t("The shortcut could not be created.", "Δεν ήταν δυνατή η δημιουργία της συντόμευσης."))),
+                },
                 ui::Action::None => {}
             }
             if let Some(id) = self.telegram_chat.lock().ok().and_then(|mut f| f.take()) {
@@ -990,7 +1234,12 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let demo = demo::parse(&args);
+    let open_mixer = tray_mixer::wants_mixer(&args);
     if demo.is_none() {
+        // The "Rigvane volume" shortcut: a running Rigvane opens its mixer, and this copy is done.
+        if open_mixer && tray_mixer::signal_running() {
+            return Ok(());
+        }
         platform::close_other_instances();
         migrate::run();
         if let Some(dir) = eframe::storage_dir("Rigvane") {
@@ -1018,5 +1267,5 @@ fn main() -> eframe::Result {
         persistence_path: demo.map(|_| std::env::temp_dir().join("Rigvane-demo").join("app.ron")),
         ..Default::default()
     };
-    eframe::run_native("Rigvane", options, Box::new(move |cc| Ok(Box::new(App::new(cc, demo)))))
+    eframe::run_native("Rigvane", options, Box::new(move |cc| Ok(Box::new(App::new(cc, demo, open_mixer)))))
 }

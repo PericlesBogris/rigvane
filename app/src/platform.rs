@@ -198,8 +198,10 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
 /// * owned by a hidden helper window (owned windows are skipped by docks)
 /// * the borderless widget gets an empty title
 /// (winit's skip_taskbar only removes the Windows taskbar button.)
+/// The window titled `keep` (the mixer panel) gets the markers without being
+/// hidden and shown again: that would take its focus, which closes it.
 #[cfg(windows)]
-pub fn hide_from_docks() {
+pub fn hide_from_docks(keep: Option<&str>) {
     use std::sync::OnceLock;
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
@@ -226,9 +228,15 @@ pub fn hide_from_docks() {
         ) as usize
     });
 
-    unsafe extern "system" fn cb(hwnd: HWND, owner: LPARAM) -> BOOL {
+    struct Pass {
+        owner: HWND,
+        keep: Option<Vec<u16>>,
+    }
+
+    unsafe extern "system" fn cb(hwnd: HWND, pass: LPARAM) -> BOOL {
         unsafe {
-            let owner = owner as HWND;
+            let pass = &*(pass as *const Pass);
+            let owner = pass.owner;
             if hwnd == owner {
                 return 1;
             }
@@ -249,7 +257,12 @@ pub fn hide_from_docks() {
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let want_ex = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
             let needs_owner = !owner.is_null() && GetWindow(hwnd, GW_OWNER).is_null();
-            let borderless = style & WS_CAPTION as isize == 0;
+            let kept = pass.keep.as_ref().is_some_and(|keep| {
+                let mut title = [0u16; 128];
+                let n = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+                n > 0 && title[..n as usize] == keep[..]
+            });
+            let borderless = style & WS_CAPTION as isize == 0 && !kept;
             let has_title = GetWindowTextLengthW(hwnd) > 0;
 
             if want_ex != ex || needs_owner || (borderless && has_title) {
@@ -284,13 +297,14 @@ pub fn hide_from_docks() {
         }
         1
     }
+    let pass = Pass { owner: owner as HWND, keep: keep.map(|k| k.encode_utf16().collect()) };
     unsafe {
-        EnumWindows(Some(cb), owner as LPARAM);
+        EnumWindows(Some(cb), &pass as *const Pass as LPARAM);
     }
 }
 
 #[cfg(not(windows))]
-pub fn hide_from_docks() {}
+pub fn hide_from_docks(_keep: Option<&str>) {}
 
 #[cfg(windows)]
 fn shell_open(file: &str, params: Option<&str>) {

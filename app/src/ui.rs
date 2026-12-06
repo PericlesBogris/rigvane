@@ -65,6 +65,7 @@ mod ic {
     pub const DOWNLOAD: &str = "\u{E896}";
     pub const VOLUME: &str = "\u{E767}";
     pub const MUTE: &str = "\u{E74F}";
+    pub const SETTINGS: &str = "\u{E713}";
 }
 
 // ------------------------------------------------------------------ public API
@@ -162,6 +163,9 @@ pub enum Action {
     SpeedTest,
     OpenUrl(String),
     Audio(crate::audio::Cmd),
+    /// Start dragging the "Rigvane volume" shortcut (to a dock, the desktop…).
+    DragShortcut,
+    SaveShortcutToDesktop,
 }
 
 pub struct Live<'a> {
@@ -1539,26 +1543,78 @@ fn page_history(ui: &mut Ui, s: &Settings, live: &Live) {
     note(ui, ic::INFO, SUB, t("The history is kept in memory since Rigvane started, for up to 24 hours. Nothing is written to disk.", "Το ιστορικό κρατιέται στη μνήμη από τότε που ξεκίνησε το Rigvane, έως 24 ώρες. Τίποτα δεν γράφεται στον δίσκο."));
 }
 
-fn page_sound(ui: &mut Ui, live: &Live, action: &mut Action) {
-    use crate::audio::{Cmd, SYSTEM};
+fn page_sound(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
     // the level meters move
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
-    let Some(v) = live.audio.filter(|v| v.ready) else {
-        note(ui, ic::INFO, SUB, t("Reading the sound settings…", "Διαβάζονται οι ρυθμίσεις ήχου…"));
-        return;
-    };
+    match live.audio.filter(|v| v.ready) {
+        None => note(ui, ic::INFO, SUB, t("Reading the sound settings…", "Διαβάζονται οι ρυθμίσεις ήχου…")),
+        Some(v) => {
+            if let Some(cmd) = mixer_list(ui, v, 200.0) {
+                *action = Action::Audio(cmd);
+            }
+            if !v.no_device {
+                ui.add_space(10.0);
+                ui.label(RichText::new(t("Changes apply at once and Windows keeps them.", "Οι αλλαγές ισχύουν αμέσως και τις κρατούν τα Windows.")).font(regular(11.5)).color(SUB));
+            }
+        }
+    }
+
+    group(ui, t("Tray and docks", "Tray και docks"));
+    row(ui, t("Volume icon in the tray", "Εικονίδιο έντασης στο tray"), Some(t("A speaker next to Rigvane's icon. A click on it opens this mixer in a small panel.", "Ένα ηχείο δίπλα στο εικονίδιο του Rigvane. Ένα κλικ πάνω του ανοίγει αυτόν τον μίκτη σε ένα μικρό πάνελ.")), |ui| {
+        toggle(ui, &mut s.tray_volume);
+    });
+    row(ui, t("Shortcut for a dock", "Συντόμευση για dock"), Some(t("Drag it onto a dock, the desktop or a folder. A click on it opens the mixer.", "Σύρε την σε ένα dock, στην επιφάνεια εργασίας ή σε έναν φάκελο. Ένα κλικ πάνω της ανοίγει τον μίκτη.")), |ui| {
+        if ui.button(t("Save to desktop", "Αποθήκευση στην επιφάνεια εργασίας")).clicked() {
+            *action = Action::SaveShortcutToDesktop;
+        }
+        if shortcut_tile(ui).drag_started() {
+            *action = Action::DragShortcut;
+        }
+    });
+}
+
+/// The "Rigvane volume" shortcut as a tile to drag out of the window.
+fn shortcut_tile(ui: &mut Ui) -> Response {
+    let id = egui::Id::NULL.with("rigvane-volume-icon");
+    let tex = ui.ctx().data_mut(|d| d.get_temp::<egui::TextureHandle>(id));
+    let tex = tex.unwrap_or_else(|| {
+        let img = egui::ColorImage::from_rgba_unmultiplied([64, 64], &crate::tray_mixer::volume_rgba(64));
+        let t = ui.ctx().load_texture("rigvane-volume-icon", img, egui::TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
+        t
+    });
+    let text = t("Rigvane volume", "Ένταση Rigvane");
+    let galley = ui.painter().layout_no_wrap(text.to_string(), semibold(12.5), TEXT);
+    let size = vec2(10.0 + 22.0 + 8.0 + galley.size().x + 12.0, 32.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::drag());
+    let hot = resp.hovered() || resp.dragged();
+    let p = ui.painter();
+    p.rect(rect, CornerRadius::same(6), if hot { CARD_HI } else { CARD }, Stroke::new(1.0, if hot { ACCENT_DIM } else { BORDER }), egui::StrokeKind::Inside);
+    let icon = Rect::from_center_size(pos2(rect.left() + 10.0 + 11.0, rect.center().y), vec2(22.0, 22.0));
+    p.image(tex.id(), icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    p.galley(pos2(icon.right() + 8.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    resp
+}
+
+/// The output device and the programs, as rows. What the user changed, if anything.
+fn mixer_list(ui: &mut Ui, v: &crate::audio::View, name_w: f32) -> Option<crate::audio::Cmd> {
+    use crate::audio::{Cmd, SYSTEM};
+    let mut out = None;
     if v.no_device {
         note(ui, ic::WARNING, WARN, t("No sound output device was found.", "Δεν βρέθηκε συσκευή εξόδου ήχου."));
-        return;
+        return None;
     }
     group(ui, t("Output device", "Συσκευή εξόδου"));
     let device = if v.device.is_empty() { t("Speakers", "Ηχεία") } else { v.device.as_str() };
-    let (vol, mute) = mixer_row(ui, "vp-mix-master", device, v.master, v.master_muted, v.master_peak);
+    let (vol, mute) = mixer_row(ui, "vp-mix-master", device, v.master, v.master_muted, v.master_peak, name_w);
     if let Some(x) = vol {
-        *action = Action::Audio(Cmd::Master(x));
+        out = Some(Cmd::Master(x));
     }
     if mute {
-        *action = Action::Audio(Cmd::MasterMute(!v.master_muted));
+        out = Some(Cmd::MasterMute(!v.master_muted));
     }
     group(ui, t("Programs", "Προγράμματα"));
     if v.programs.is_empty() {
@@ -1566,28 +1622,65 @@ fn page_sound(ui: &mut Ui, live: &Live, action: &mut Action) {
     }
     for p in &v.programs {
         let name = if p.key == SYSTEM { t("System sounds", "Ήχοι συστήματος") } else { p.name.as_str() };
-        let (vol, mute) = mixer_row(ui, &p.key, name, p.volume, p.muted, p.peak);
+        let (vol, mute) = mixer_row(ui, &p.key, name, p.volume, p.muted, p.peak, name_w);
         if let Some(x) = vol {
-            *action = Action::Audio(Cmd::Volume(p.key.clone(), x));
+            out = Some(Cmd::Volume(p.key.clone(), x));
         }
         if mute {
-            *action = Action::Audio(Cmd::Mute(p.key.clone(), !p.muted));
+            out = Some(Cmd::Mute(p.key.clone(), !p.muted));
         }
     }
-    ui.add_space(10.0);
-    ui.label(RichText::new(t("Changes apply at once and Windows keeps them.", "Οι αλλαγές ισχύουν αμέσως και τις κρατούν τα Windows.")).font(regular(11.5)).color(SUB));
+    out
+}
+
+/// What the user did in the tray mixer panel.
+pub enum PanelAction {
+    None,
+    Audio(crate::audio::Cmd),
+    OpenSettings,
+}
+
+/// The small mixer panel the tray's speaker and the dock shortcut open.
+pub fn mixer_panel(ui: &mut Ui, view: Option<&crate::audio::View>) -> PanelAction {
+    let mut out = PanelAction::None;
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+    let full = ui.max_rect();
+    ui.painter().rect(full, CornerRadius::ZERO, BG, Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
+    Frame::new().inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+        ui.set_width(full.width() - 24.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t("Volume mixer", "Μίκτης έντασης")).font(semibold(14.0)).color(TEXT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = if has_icons() { RichText::new(ic::SETTINGS).font(icon_font(14.0)).color(SUB) } else { RichText::new("…").color(SUB) };
+                if ui.add(egui::Button::new(label).frame(false)).on_hover_text(t("Settings", "Ρυθμίσεις")).clicked() {
+                    out = PanelAction::OpenSettings;
+                }
+            });
+        });
+        match view.filter(|v| v.ready) {
+            None => note(ui, ic::INFO, SUB, t("Reading the sound settings…", "Διαβάζονται οι ρυθμίσεις ήχου…")),
+            Some(v) => {
+                egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                    if let Some(cmd) = mixer_list(ui, v, 130.0) {
+                        out = PanelAction::Audio(cmd);
+                    }
+                });
+            }
+        }
+    });
+    out
 }
 
 /// A name, a mute button and a volume slider with the level under it.
 /// Returns a new volume (0 to 1) when the slider moved, and whether mute was clicked.
-fn mixer_row(ui: &mut Ui, id: &str, name: &str, volume: f32, muted: bool, peak: f32) -> (Option<f32>, bool) {
+fn mixer_row(ui: &mut Ui, id: &str, name: &str, volume: f32, muted: bool, peak: f32, name_w: f32) -> (Option<f32>, bool) {
     let mut out = (None, false);
     ui.push_id(id, |ui| {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(vec2(200.0, 30.0), Layout::left_to_right(Align::Center), |ui| {
-                    ui.set_min_width(200.0);
+                ui.allocate_ui_with_layout(vec2(name_w, 30.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_min_width(name_w);
                     ui.add(egui::Label::new(RichText::new(name).font(semibold(13.0)).color(if muted { SUB } else { TEXT })).truncate())
                         .on_hover_text(name);
                 });
@@ -1752,7 +1845,7 @@ pub fn settings_ui(ui: &mut Ui, s: &mut Settings, live: &Live, page: &mut Page) 
                             Page::Servers => page_servers(ui, s, live, &mut action),
                             Page::Alerts => page_alerts(ui, s, live, &mut action),
                             Page::History => page_history(ui, s, live),
-                            Page::Sound => page_sound(ui, live, &mut action),
+                            Page::Sound => page_sound(ui, s, live, &mut action),
                             Page::Shortcuts => page_shortcuts(ui, s, live),
                             Page::Updates => page_updates(ui, s, live, &mut action),
                         }

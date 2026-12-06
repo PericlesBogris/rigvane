@@ -316,4 +316,12 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("While a full-screen game is in front: frames per second and the 1% low (the slowest 1% of frames). Needs Rigvane Sensor, below.", "Tam ekran bir oyun öndeyken: saniyedeki kare sayısı ve %1 low (en yavaş %1 kare). Aşağıdaki Rigvane Sensor gerekir."),
     ("not run yet", "henüz yapılmadı"),
     ("The test server turned the test down, usually after several tests in a short time. Try again in a few minutes.", "Test sunucusu testi reddetti; bu genellikle kısa sürede birkaç testten sonra olur. Birkaç dakika sonra tekrar deneyin."),
+    ("Tray and docks", "Tepsi ve dock'lar"),
+    ("Volume icon in the tray", "Tepside ses simgesi"),
+    ("A speaker next to Rigvane's icon. A click on it opens this mixer in a small panel.", "Rigvane simgesinin yanında bir hoparlör. Ona tıklamak bu mikseri küçük bir panelde açar."),
+    ("Shortcut for a dock", "Dock için kısayol"),
+    ("Drag it onto a dock, the desktop or a folder. A click on it opens the mixer.", "Bir dock'a, masaüstüne veya bir klasöre sürükleyin. Ona tıklamak mikseri açar."),
+    ("Save to desktop", "Masaüstüne kaydet"),
+    ("Rigvane volume", "Rigvane ses düzeyi"),
+    ("The shortcut could not be created.", "Kısayol oluşturulamadı."),
 ];

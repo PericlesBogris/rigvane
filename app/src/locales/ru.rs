@@ -316,4 +316,12 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("While a full-screen game is in front: frames per second and the 1% low (the slowest 1% of frames). Needs Rigvane Sensor, below.", "Пока полноэкранная игра на переднем плане: кадры в секунду и 1% low (самый медленный 1% кадров). Нужен Rigvane Sensor, ниже."),
     ("not run yet", "ещё не запускался"),
     ("The test server turned the test down, usually after several tests in a short time. Try again in a few minutes.", "Тестовый сервер отклонил тест — обычно после нескольких тестов подряд. Повторите через несколько минут."),
+    ("Tray and docks", "Трей и доки"),
+    ("Volume icon in the tray", "Значок громкости в трее"),
+    ("A speaker next to Rigvane's icon. A click on it opens this mixer in a small panel.", "Динамик рядом со значком Rigvane. Щелчок по нему открывает этот микшер в небольшой панели."),
+    ("Shortcut for a dock", "Ярлык для дока"),
+    ("Drag it onto a dock, the desktop or a folder. A click on it opens the mixer.", "Перетащите его на док, рабочий стол или в папку. Щелчок по нему открывает микшер."),
+    ("Save to desktop", "Сохранить на рабочий стол"),
+    ("Rigvane volume", "Громкость Rigvane"),
+    ("The shortcut could not be created.", "Не удалось создать ярлык."),
 ];

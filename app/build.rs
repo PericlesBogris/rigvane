@@ -16,9 +16,12 @@ fn embed_sensor() {
 fn main() {
     embed_sensor();
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=assets/volume.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
+        // the speaker second: the "Rigvane volume" shortcut uses icon index 1
         res.set_icon("assets/icon.ico")
+            .set_icon_with_id("assets/volume.ico", "2")
             .set("ProductName", "Rigvane")
             .set("FileDescription", "Rigvane system monitor")
             .set("CompanyName", "Hydra Web");

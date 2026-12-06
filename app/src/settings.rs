@@ -347,6 +347,8 @@ pub struct Settings {
     pub show_game: bool,
     /// The volume mixer on the widget: the device and the programs playing.
     pub show_sound: bool,
+    /// A second tray icon, a speaker, that opens the mixer panel.
+    pub tray_volume: bool,
     pub always_on_top: bool,
     pub click_through: bool,
     pub autostart: bool,
@@ -422,6 +424,7 @@ impl Default for Settings {
             show_battery: true,
             show_game: true,
             show_sound: false,
+            tray_volume: false,
             always_on_top: true,
             click_through: false,
             autostart: false,
@@ -539,6 +542,13 @@ mod tests {
         // everything this version does know is kept
         assert_eq!((s.theme, s.units, s.iface, s.opacity, s.autostart), (Theme::Neon, Units::Bits, Iface::Named("Ethernet".into()), 0.5, true));
         assert_eq!(s.monitors.len(), 1);
+    }
+    #[test]
+    fn the_volume_icon_in_the_tray_is_off_until_turned_on() {
+        assert!(!Settings::default().tray_volume);
+        // a file from before 2.1.0 has no such field
+        let s: Settings = ron::from_str("(show_sound:true)").unwrap();
+        assert!(s.show_sound && !s.tray_volume);
     }
     /// What Rigvane 1.1.0 wrote, shortened: it must load, with nothing reset.
     #[test]
