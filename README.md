@@ -26,6 +26,7 @@ servers are up. Right on your desktop, from a single native exe.
 - **FPS in your games.** Frame rate and 1% low of the full-screen game in front, with no overlay injected into the game.
 - **See who is using your connection.** Hover over the network speed for the programs downloading and uploading the most.
 - **Speed test built in**, with your earlier results kept.
+- **Volume for each program.** A volume mixer in the settings and, if you want it, on the widget: turn the mouse wheel over a program to change its volume.
 - **Server monitoring built in.** Watch your sites over HTTP, TCP or ping and get a Windows notification when one goes down.
 - **Stays out of the way.** Transparent, optionally click-through, always on top, lives in the tray.
 - **Native and light.** Rust and egui. No Electron, no browser engine.
@@ -66,6 +67,7 @@ servers are up. Right on your desktop, from a single native exe.
 | **System** | CPU, GPU (NVIDIA, AMD and Intel), RAM and VRAM usage, every drive (hide the ones you do not want) and disk speed, battery on laptops |
 | **Games** | Frames per second and the 1% low of the full-screen game in front, counted from Windows' own event log (nothing is injected into the game, so anti-cheat has nothing to see). Shown in borderless and windowed games: exclusive full screen hides every window on top |
 | **Who is using it** | Hover over CPU, RAM or GPU to see the five busiest programs, over the network speed for the programs using the network most, over a drive for free space and speed |
+| **Volume mixer** | Volume and mute for each program playing sound and for the output device, with a level meter. In the settings (also from the tray menu) and, optionally, on the widget: the mouse wheel on a row changes its volume, a click on the speaker mutes it. Uses Windows' own audio sessions |
 | **Speed test** | Download, upload and ping against Cloudflare's speed test servers, run when you ask, with your earlier results kept |
 | **Temperatures and power** | CPU temperature and power in watts on AMD Ryzen and Intel Core through the optional VitalPane Sensor; GPU temperature and power on NVIDIA cards |
 | **History** | Graphs of network, CPU, GPU, RAM, temperatures, CPU power, ping and game frame rate over the last 5 minutes to 24 hours |
