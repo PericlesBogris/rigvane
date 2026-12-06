@@ -136,7 +136,7 @@ jobs:
 
       - name: Send the new version to winget
         if: steps.winget.outputs.set == 'true'
-        # Fails until the first package (winget-pkgs PR 497224) is merged; the release itself is not affected.
+        # Fails until the first package (winget-pkgs PR 498498) is merged; the release itself is not affected.
         continue-on-error: true
         shell: pwsh
         env:
