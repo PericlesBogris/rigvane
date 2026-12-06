@@ -731,6 +731,25 @@ struct Val {
     color: Color32,
 }
 
+/// Where a Card cell puts its detail (watts, sizes, time left).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DetailAt {
+    /// Top right, which CPU and GPU leave free when temperatures are off.
+    Corner,
+    /// Right of the value.
+    Middle,
+}
+
+fn cell_detail(item: Item, temps: bool) -> Option<DetailAt> {
+    match item {
+        Item::Ram | Item::Vram | Item::Disk(_) | Item::Battery => Some(DetailAt::Middle),
+        // with temperatures on, the corner holds the temperature or "–°C"
+        Item::Cpu | Item::Gpu if temps => Some(DetailAt::Middle),
+        Item::Cpu | Item::Gpu => Some(DetailAt::Corner),
+        _ => None,
+    }
+}
+
 fn item_val(item: Item, sys: &SysSnap, pal: &Palette) -> Val {
     match item {
         Item::Cpu => Val {
@@ -945,7 +964,7 @@ fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette,
             p.text(inner.right_top(), Align2::RIGHT_TOP, "–°C", semibold(11.0 * k), pal.dim);
         }
     }
-    if !(sh.temps && v.temp.is_some()) && !v.detail.is_empty() && matches!(item, Item::Cpu | Item::Gpu) {
+    if cell_detail(item, sh.temps) == Some(DetailAt::Corner) {
         p.text(inner.right_top(), Align2::RIGHT_TOP, &v.detail, regular(9.5 * k), pal.dim);
     }
     runs(
@@ -957,7 +976,7 @@ fn tile(p: &Painter, rect: Rect, item: Item, d: &Data, sh: &Show, pal: &Palette,
             ("%".into(), regular(12.0 * k), pal.dim),
         ],
     );
-    if matches!(item, Item::Ram | Item::Vram | Item::Disk(_) | Item::Battery) || (matches!(item, Item::Cpu | Item::Gpu) && sh.temps && v.temp.is_some()) {
+    if cell_detail(item, sh.temps) == Some(DetailAt::Middle) {
         p.text(pos2(inner.right(), mid + 2.0 * k), Align2::RIGHT_CENTER, &v.detail, regular(9.5 * k), pal.dim);
     }
     let b = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 4.0 * k), pos2(inner.right(), inner.bottom()));
@@ -1393,6 +1412,18 @@ mod tests {
         let sys = SysSnap { gpu: Some(Default::default()), ..SysSnap::default() };
         let sh = show(s, &Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None });
         (line_items(&sh), tile_items(&sh))
+    }
+
+    #[test]
+    fn watts_never_share_the_corner_with_the_temperature() {
+        // Temperatures on: the corner holds the temperature, or "–°C" when it is
+        // unknown, so the watts go beside the value in both cases.
+        assert_eq!(cell_detail(Item::Cpu, true), Some(DetailAt::Middle));
+        assert_eq!(cell_detail(Item::Gpu, true), Some(DetailAt::Middle));
+        // Temperatures off: the corner is free.
+        assert_eq!(cell_detail(Item::Cpu, false), Some(DetailAt::Corner));
+        assert_eq!(cell_detail(Item::Ram, true), Some(DetailAt::Middle));
+        assert_eq!(cell_detail(Item::Ping, true), None);
     }
     #[test]
     fn every_drive_gets_its_own_item_unless_hidden() {

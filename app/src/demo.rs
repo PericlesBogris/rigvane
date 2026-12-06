@@ -56,12 +56,13 @@ pub fn parse(args: &[String]) -> Option<Demo> {
 }
 
 /// Sample numbers for what only Rigvane Sensor sends (a game's frame rate,
-/// CPU power, network use per program), so screenshots show them on any PC.
-/// `t` is seconds since start; the frame rate moves with it. Real CPU power
-/// stays; the real game and programs are replaced, so no screenshot shows them.
+/// CPU temperature and power, network use per program), so screenshots show
+/// them on any PC. `t` is seconds since start; the frame rate moves with it.
+/// Real CPU temperature and power stay; the real game and programs are replaced, so no screenshot shows them.
 pub fn fill(snap: &mut crate::sys::SysSnap, t: f64) {
     let wobble = (t * 1.7).sin() as f32 * 6.0 + (t * 0.43).sin() as f32 * 3.0;
     snap.game = Some(crate::sys::Game { name: "Game.exe".into(), fps: 141.0 + wobble, low: 97.0 + wobble * 0.5 });
+    snap.cpu_temp.get_or_insert(54.0);
     snap.cpu_power.get_or_insert(65.0);
     snap.sensor_live = true;
     let (down, up) = traffic(t);
@@ -185,7 +186,7 @@ mod tests {
         fill(&mut snap, 0.0);
         let game = snap.game.clone().unwrap();
         assert!(game.fps > game.low && game.low > 0.0);
-        assert!(snap.cpu_power.is_some() && snap.sensor_live);
+        assert!(snap.cpu_power.is_some() && snap.cpu_temp.is_some() && snap.sensor_live);
         assert_eq!(snap.top.as_ref().unwrap().net.len(), 3);
         // real power stays, but the real programs never show in a screenshot
         let mut real = crate::sys::SysSnap { cpu_power: Some(41.0), ..Default::default() };
