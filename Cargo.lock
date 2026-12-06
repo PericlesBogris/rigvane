@@ -2696,7 +2696,7 @@ dependencies = [
 
 [[package]]
 name = "rigvane"
-version = "1.6.0"
+version = "2.0.0"
 dependencies = [
  "eframe",
  "egui",
@@ -2720,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "rigvane-proto"
-version = "1.6.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2730,7 +2730,7 @@ dependencies = [
 
 [[package]]
 name = "rigvane-sensor"
-version = "1.6.0"
+version = "2.0.0"
 dependencies = [
  "rigvane-proto",
  "windows-service",
