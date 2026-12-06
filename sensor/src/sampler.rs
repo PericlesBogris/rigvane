@@ -1,7 +1,7 @@
 //! Turns one register read into a `Reading`. Hardware access sits behind two
 //! small traits so this logic can be tested without a driver.
 
-use vitalpane_proto::{plausible, tctl_from_raw, ErrorCode, Reading, Status};
+use rigvane_proto::{plausible, tctl_from_raw, ErrorCode, Reading, Status};
 
 /// SMN address of THM_TCON_CUR_TMP (current Tctl) on AMD family 17h–1Ah.
 pub const THM_TCON_CUR_TMP: u32 = 0x0005_9800;
@@ -20,7 +20,7 @@ pub trait MsrReader {
 /// on CPUs without a package sensor. `reader` is `None` when PawnIO is not
 /// usable; the reading then carries `no_backend` as its status.
 pub fn sample_intel(reader: Option<&mut dyn MsrReader>, no_backend: Status) -> Reading {
-    use vitalpane_proto::cpu::{intel_temp, intel_tjmax, MSR_PACKAGE_THERM_STATUS, MSR_TEMPERATURE_TARGET, MSR_THERM_STATUS};
+    use rigvane_proto::cpu::{intel_temp, intel_tjmax, MSR_PACKAGE_THERM_STATUS, MSR_TEMPERATURE_TARGET, MSR_THERM_STATUS};
     let mk = |status, cpu_c, detail: String, code: Option<ErrorCode>| Reading {
         version: env!("CARGO_PKG_VERSION").to_string(),
         status,
@@ -63,7 +63,7 @@ pub trait BusLock {
 /// `last` = previous published reading and its age.
 pub fn held_reading(last: Option<(Reading, std::time::Duration)>) -> Reading {
     match last {
-        Some((r, age)) if age < vitalpane_proto::STALE_AFTER => r,
+        Some((r, age)) if age < rigvane_proto::STALE_AFTER => r,
         _ => Reading {
             version: env!("CARGO_PKG_VERSION").to_string(),
             status: Status::Error,
@@ -119,8 +119,8 @@ pub struct PowerMeter {
 }
 
 impl PowerMeter {
-    pub fn new(kind: vitalpane_proto::cpu::CpuKind) -> Self {
-        let (unit_msr, energy_msr) = vitalpane_proto::cpu::power_msrs(kind);
+    pub fn new(kind: rigvane_proto::cpu::CpuKind) -> Self {
+        let (unit_msr, energy_msr) = rigvane_proto::cpu::power_msrs(kind);
         Self { unit_msr, energy_msr, last: None }
     }
 
@@ -133,7 +133,7 @@ impl PowerMeter {
         };
         let prev = self.last.replace((energy, now));
         let (e0, t0) = prev?;
-        vitalpane_proto::cpu::package_watts(e0, energy, vitalpane_proto::cpu::energy_unit(unit), now.duration_since(t0).as_secs_f64())
+        rigvane_proto::cpu::package_watts(e0, energy, rigvane_proto::cpu::energy_unit(unit), now.duration_since(t0).as_secs_f64())
     }
 }
 
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn every_error_says_what_went_wrong_with_a_code() {
-        use vitalpane_proto::ErrorCode;
+        use rigvane_proto::ErrorCode;
         // AMD: a failed read and an impossible value.
         let s = reading(sample(Some(&mut FakeReader(Err("smn failed".into()))), &free(), 0.0, Status::NoPawnio));
         assert_eq!((s.code, s.detail.as_str()), (Some(ErrorCode::ReadFailed), "smn failed"));
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn power_meter_gives_watts_from_the_second_read_on() {
         use std::time::{Duration, Instant};
-        use vitalpane_proto::cpu::CpuKind;
+        use rigvane_proto::cpu::CpuKind;
         let t0 = Instant::now();
         let mut m = PowerMeter::new(CpuKind::Intel);
         // ESU 14: 16384 steps per joule
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn power_meter_reads_the_amd_registers_on_amd() {
         use std::time::{Duration, Instant};
-        use vitalpane_proto::cpu::CpuKind;
+        use rigvane_proto::cpu::CpuKind;
         let t0 = Instant::now();
         let mut m = PowerMeter::new(CpuKind::Amd17);
         let mut r = FakeMsr(vec![(0xC001_0299, 0x1000), (0xC001_029B, 0)]);

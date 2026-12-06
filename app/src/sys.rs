@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use vitalpane_proto::{Fps, NetUse};
+use rigvane_proto::{Fps, NetUse};
 
 #[derive(Clone, Default, Debug)]
 pub struct GpuSnap {
@@ -55,7 +55,7 @@ pub struct Top {
     pub ram: Vec<(String, u64)>,
     /// Program name and percent of the GPU.
     pub gpu: Vec<(String, f32)>,
-    /// Program name, download and upload in bytes per second (from VitalPane Sensor).
+    /// Program name, download and upload in bytes per second (from Rigvane Sensor).
     pub net: Vec<(String, f32, f32)>,
 }
 
@@ -65,7 +65,7 @@ pub struct SysSnap {
     pub cpu_usage: f32,
     pub cpu_temp: Option<f32>,
     pub cpu_temp_source: &'static str,
-    /// Package power in watts (from VitalPane Sensor).
+    /// Package power in watts (from Rigvane Sensor).
     pub cpu_power: Option<f32>,
     pub ram_used: u64,
     pub ram_total: u64,
@@ -78,7 +78,7 @@ pub struct SysSnap {
     pub top: Option<Top>,
     /// The full-screen program in front, while it draws frames.
     pub game: Option<Game>,
-    /// VitalPane Sensor is sending readings.
+    /// Rigvane Sensor is sending readings.
     pub sensor_live: bool,
     pub ready: bool,
 }
@@ -226,7 +226,7 @@ pub fn spawn(interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::SensorShar
     let shared: Shared = Arc::new(Mutex::new(SysSnap::default()));
     let out = shared.clone();
     std::thread::Builder::new()
-        .name("vitalpane-sys".into())
+        .name("rigvane-sys".into())
         .spawn(move || run(out, interval, sensor, procs))
         .ok();
     shared
@@ -283,14 +283,14 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
         sys.refresh_cpu_usage();
         sys.refresh_memory();
 
-        // Sources in order: VitalPane Sensor, then LibreHardwareMonitor /
+        // Sources in order: Rigvane Sensor, then LibreHardwareMonitor /
         // OpenHardwareMonitor over WMI (slower; every 2nd sample is plenty).
         let from_sensor = sensor
             .lock()
             .ok()
             .and_then(|g| crate::sensor_client::sensor_value(g.as_ref().map(|(r, at)| (r, at.elapsed()))));
         let (cpu_temp, cpu_temp_source) = match from_sensor {
-            Some(t) => (Some(t), "VitalPane Sensor"),
+            Some(t) => (Some(t), "Rigvane Sensor"),
             None => {
                 if n % 2 == 0 {
                     temps.refresh();
@@ -328,10 +328,10 @@ fn run(out: Shared, interval: Arc<Mutex<u64>>, sensor: crate::sensor_client::Sen
         n += 1;
 
         // Power, frame rates and network use come with a fresh reading.
-        let fresh: Option<vitalpane_proto::Reading> = sensor
+        let fresh: Option<rigvane_proto::Reading> = sensor
             .lock()
             .ok()
-            .and_then(|g| g.as_ref().filter(|(_, at)| at.elapsed() < vitalpane_proto::STALE_AFTER).map(|(r, _)| r.clone()));
+            .and_then(|g| g.as_ref().filter(|(_, at)| at.elapsed() < rigvane_proto::STALE_AFTER).map(|(r, _)| r.clone()));
         let cpu_power = fresh.as_ref().and_then(|r| r.cpu_w);
         let game = fresh.as_ref().and_then(|r| {
             let pid = crate::platform::full_screen_app()?;

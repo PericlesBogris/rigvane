@@ -1,18 +1,18 @@
-//! Installs, updates and removes VitalPane Sensor. The embedded sensor is
+//! Installs, updates and removes Rigvane Sensor. The embedded sensor is
 //! written to a fresh temporary folder and started from there through UAC with
 //! `--self-install` / `--self-uninstall`. The sensor loads only Windows' own
-//! DLLs, so nothing planted next to VitalPane.exe (say, in Downloads) gets
+//! DLLs, so nothing planted next to Rigvane.exe (say, in Downloads) gets
 //! loaded with administrator rights.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use vitalpane_proto::{Reading, Status, STALE_AFTER};
+use rigvane_proto::{Reading, Status, STALE_AFTER};
 
 use crate::i18n::t;
 
-/// VitalPaneSensor.exe, embedded by build.rs (empty in builds made without build.ps1).
+/// RigvaneSensor.exe, embedded by build.rs (empty in builds made without build.ps1).
 pub const SENSOR_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sensor.bin"));
 
 const ERROR_CANCELLED: u32 = 1223;
@@ -58,8 +58,8 @@ pub fn op_outcome(launch: Result<u32, u32>) -> SensorOp {
         Ok(8) => SensorOp::Failed(t("PawnIO could not be installed. You can install it yourself from pawnio.eu.", "Το PawnIO δεν εγκαταστάθηκε. Μπορείς να το εγκαταστήσεις μόνος σου από το pawnio.eu.").into()),
         Ok(3) => SensorOp::Failed(
             t(
-                "The service was removed, but its files in Program Files\\VitalPane were not deleted.",
-                "Η υπηρεσία αφαιρέθηκε, αλλά δεν σβήστηκαν τα αρχεία της στο Program Files\\VitalPane.",
+                "The service was removed, but its files in Program Files\\Rigvane were not deleted.",
+                "Η υπηρεσία αφαιρέθηκε, αλλά δεν σβήστηκαν τα αρχεία της στο Program Files\\Rigvane.",
             )
             .into(),
         ),
@@ -103,8 +103,8 @@ pub fn sensor_view(
 /// A sensor error in the app's language. The sensor sends a code for the
 /// words and an English `detail`; the detail is kept where it holds facts
 /// (an OS error, a value). An older sensor sends only the English text.
-fn error_text(code: Option<vitalpane_proto::ErrorCode>, detail: &str, lang: crate::i18n::Lang) -> String {
-    use vitalpane_proto::ErrorCode as E;
+fn error_text(code: Option<rigvane_proto::ErrorCode>, detail: &str, lang: crate::i18n::Lang) -> String {
+    use rigvane_proto::ErrorCode as E;
     let tr = |en, el| crate::i18n::pick(lang, en, el);
     let (text, with_detail) = match code {
         Some(E::PawnioMissing) => (tr("PawnIO is not installed.", "Το PawnIO δεν είναι εγκατεστημένο."), false),
@@ -142,13 +142,13 @@ impl Probe {
         self.at = Some(Instant::now());
         use winreg::enums::HKEY_LOCAL_MACHINE;
         let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
-        self.installed = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Services\VitalPaneSensor").is_ok();
+        self.installed = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Services\RigvaneSensor").is_ok();
         let location = hklm
             .open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO")
             .and_then(|k| k.get_value::<String, _>("InstallLocation"))
             .ok();
         // Same test as the sensor: the library must really be there.
-        self.pawnio = pawnio_lib(location.as_deref(), vitalpane_proto::program_files_dir().as_deref()).is_some_and(|p| p.is_file());
+        self.pawnio = pawnio_lib(location.as_deref(), rigvane_proto::program_files_dir().as_deref()).is_some_and(|p| p.is_file());
     }
     /// Re-read on the next call (after an install or uninstall).
     pub fn invalidate(&mut self) {
@@ -166,9 +166,9 @@ pub fn pawnio_lib(install_location: Option<&str>, program_files: Option<&Path>) 
 /// A new, empty folder under %TEMP% for the sensor exe (and the PawnIO installer, when needed).
 fn stage_sensor() -> std::io::Result<(PathBuf, PathBuf)> {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("VitalPane-{}-{nanos}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("Rigvane-{}-{nanos}", std::process::id()));
     std::fs::create_dir(&dir)?; // fails if it exists: never reuse a folder
-    let exe = dir.join("VitalPaneSensor.exe");
+    let exe = dir.join("RigvaneSensor.exe");
     if let Err(e) = std::fs::write(&exe, SENSOR_EXE) {
         let _ = std::fs::remove_dir_all(&dir);
         return Err(e);
@@ -181,7 +181,7 @@ fn stage_sensor() -> std::io::Result<(PathBuf, PathBuf)> {
 /// `--pawnio-setup` when the PawnIO installer was staged next to it.
 fn elevated_args(arg: &str, exe: &[u8], with_pawnio: bool) -> String {
     if arg == "--self-install" {
-        format!("{arg} {}{}", vitalpane_proto::sha256_hex(exe), if with_pawnio { " --pawnio-setup" } else { "" })
+        format!("{arg} {}{}", rigvane_proto::sha256_hex(exe), if with_pawnio { " --pawnio-setup" } else { "" })
     } else {
         arg.to_string()
     }
@@ -189,14 +189,14 @@ fn elevated_args(arg: &str, exe: &[u8], with_pawnio: bool) -> String {
 
 /// True for exactly the PawnIO installer release this build was made for.
 pub fn pawnio_bytes_ok(bytes: &[u8]) -> bool {
-    use vitalpane_proto::pawnio_setup as p;
-    bytes.len() as u64 == p::SIZE && vitalpane_proto::sha256_hex(bytes) == p::SHA256
+    use rigvane_proto::pawnio_setup as p;
+    bytes.len() as u64 == p::SIZE && rigvane_proto::sha256_hex(bytes) == p::SHA256
 }
 
 /// Download the official PawnIO installer into the staging folder. The
 /// elevated sensor checks it again (hash and digital signature) before running it.
 fn download_pawnio(dir: &Path) -> Result<(), SensorOp> {
-    use vitalpane_proto::pawnio_setup as p;
+    use rigvane_proto::pawnio_setup as p;
     let offline = || SensorOp::Failed(t("Could not download PawnIO. Check your connection, or install it from pawnio.eu.", "Δεν ήταν δυνατή η λήψη του PawnIO. Έλεγξε τη σύνδεσή σου ή εγκατάστησέ το από το pawnio.eu.").into());
     let mut resp = crate::update::agent().get(p::URL).call().map_err(|_| offline())?;
     if resp.status() != 200 {
@@ -270,12 +270,12 @@ fn run_as_admin(exe: &Path, arg: &str) -> Result<u32, u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vitalpane_proto::Status;
+    use rigvane_proto::Status;
 
     #[test]
     fn sensor_errors_are_shown_in_the_app_language() {
         use crate::i18n::Lang;
-        use vitalpane_proto::ErrorCode;
+        use rigvane_proto::ErrorCode;
         // Issue #2: the code decides the words, the English detail only adds facts.
         assert_eq!(error_text(Some(ErrorCode::PawnioMissing), "PawnIO is not installed.", Lang::El), "Το PawnIO δεν είναι εγκατεστημένο.");
         assert_eq!(error_text(Some(ErrorCode::PawnioMissing), "PawnIO is not installed.", Lang::En), "PawnIO is not installed.");
@@ -303,7 +303,7 @@ mod tests {
     }
     #[test]
     fn install_args_carry_the_hash() {
-        let h = vitalpane_proto::sha256_hex(b"exe");
+        let h = rigvane_proto::sha256_hex(b"exe");
         assert_eq!(elevated_args("--self-install", b"exe", false), format!("--self-install {h}"));
         assert_eq!(elevated_args("--self-install", b"exe", true), format!("--self-install {h} --pawnio-setup"));
         assert_eq!(elevated_args("--self-uninstall", b"exe", true), "--self-uninstall");

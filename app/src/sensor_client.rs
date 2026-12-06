@@ -1,9 +1,9 @@
-//! Reads the CPU temperature lines VitalPane Sensor writes to its pipe.
+//! Reads the CPU temperature lines Rigvane Sensor writes to its pipe.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use vitalpane_proto::{plausible, Reading, Status, STALE_AFTER};
+use rigvane_proto::{plausible, Reading, Status, STALE_AFTER};
 
 /// Latest reading and when it arrived.
 pub type SensorShared = Arc<Mutex<Option<(Reading, Instant)>>>;
@@ -22,9 +22,9 @@ pub fn spawn() -> SensorShared {
     let shared: SensorShared = Arc::new(Mutex::new(None));
     let out = shared.clone();
     std::thread::Builder::new()
-        .name("vitalpane-sensor-client".into())
+        .name("rigvane-sensor-client".into())
         .spawn(move || loop {
-            if let Ok(f) = open_pipe(vitalpane_proto::PIPE_NAME) {
+            if let Ok(f) = open_pipe(rigvane_proto::PIPE_NAME) {
                 read_lines(f, &out);
             }
             std::thread::sleep(Duration::from_secs(5));
@@ -48,11 +48,11 @@ fn read_lines(f: std::fs::File, out: &SensorShared) {
     loop {
         line.clear();
         // One byte more than allowed tells us the line is too long.
-        match (&mut reader).take(vitalpane_proto::MAX_LINE as u64 + 1).read_line(&mut line) {
+        match (&mut reader).take(rigvane_proto::MAX_LINE as u64 + 1).read_line(&mut line) {
             Ok(0) | Err(_) => return,
-            Ok(_) if line.len() > vitalpane_proto::MAX_LINE => return,
+            Ok(_) if line.len() > rigvane_proto::MAX_LINE => return,
             Ok(_) => {
-                if let Some(r) = vitalpane_proto::decode(&line) {
+                if let Some(r) = rigvane_proto::decode(&line) {
                     if let Ok(mut s) = out.lock() {
                         *s = Some((r, Instant::now()));
                     }
@@ -100,7 +100,7 @@ mod tests {
         use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, ImpersonateNamedPipeClient, PIPE_TYPE_BYTE, PIPE_WAIT};
         use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 
-        let name = format!(r"\\.\pipe\vitalpane-test-{}", std::process::id());
+        let name = format!(r"\\.\pipe\rigvane-test-{}", std::process::id());
         let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         unsafe {
             let srv = CreateNamedPipeW(w.as_ptr(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 512, 512, 0, std::ptr::null());
@@ -132,7 +132,7 @@ mod tests {
         }
     }
 
-    /// Needs the installed service: cargo test -p vitalpane -- --ignored
+    /// Needs the installed service: cargo test -p rigvane -- --ignored
     #[test]
     #[ignore]
     fn reads_live_pipe() {

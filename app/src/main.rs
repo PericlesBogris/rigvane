@@ -183,7 +183,7 @@ fn build_tray() -> Option<Tray> {
     let icon = tray_icon::Icon::from_rgba(platform::icon_rgba(32), 32, 32).ok()?;
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("VitalPane")
+        .with_tooltip("Rigvane")
         .with_icon(icon)
         .with_menu_on_left_click(false)
         .build()
@@ -463,7 +463,7 @@ impl App {
             self.last_tooltip = Instant::now();
             let (d, du) = net::fmt_rate(self.net.down, self.s.units);
             let (u, uu) = net::fmt_rate(self.net.up, self.s.units);
-            let mut tip = format!("VitalPane\n↓ {d} {du}   ↑ {u} {uu}\nCPU {:.0}%", self.snap.cpu_usage);
+            let mut tip = format!("Rigvane\n↓ {d} {du}   ↑ {u} {uu}\nCPU {:.0}%", self.snap.cpu_usage);
             if let Some(t) = self.snap.cpu_temp {
                 tip += &format!(" · {t:.0}°C");
             }
@@ -551,7 +551,7 @@ impl App {
             if self.update_notified.as_deref() != Some(version.as_str()) {
                 self.update_notified = Some(version.clone());
                 notify::toast(
-                    &t("New VitalPane version {v}", "Νέα έκδοση VitalPane {v}").replace("{v}", version),
+                    &t("New Rigvane version {v}", "Νέα έκδοση Rigvane {v}").replace("{v}", version),
                     &match update::this_manager() {
                         Some(m) => format!("{} {}", t("Update it with:", "Ενημέρωσέ το με:"), m.command()),
                         None => t("Open Settings → Updates to install it.", "Άνοιξε τις ρυθμίσεις → Ενημερώσεις για εγκατάσταση.").to_string(),
@@ -640,7 +640,7 @@ fn server_notice(ev: probe::MonEvent) -> (remote::Event, String, String) {
 
 #[cfg(target_arch = "x86_64")]
 fn cpu_supported() -> bool {
-    vitalpane_proto::cpu::this_cpu_supported()
+    rigvane_proto::cpu::this_cpu_supported()
 }
 #[cfg(not(target_arch = "x86_64"))]
 fn cpu_supported() -> bool {
@@ -756,9 +756,9 @@ impl eframe::App for App {
             };
             let shown = hover.is_some().then(|| (self.s.clone(), self.snap.clone(), self.mon_snap.clone()));
             ctx.show_viewport_immediate(
-                ViewportId::from_hash_of("vitalpane-popup"),
+                ViewportId::from_hash_of("rigvane-popup"),
                 ViewportBuilder::default()
-                    .with_title("VitalPane · details")
+                    .with_title("Rigvane · details")
                     .with_decorations(false)
                     .with_transparent(true)
                     .with_resizable(false)
@@ -890,9 +890,9 @@ impl eframe::App for App {
             let mut close = false;
             let mut action = ui::Action::None;
             ctx.show_viewport_immediate(
-                ViewportId::from_hash_of("vitalpane-settings"),
+                ViewportId::from_hash_of("rigvane-settings"),
                 ViewportBuilder::default()
-                    .with_title(t("VitalPane · Settings", "VitalPane · Ρυθμίσεις"))
+                    .with_title(t("Rigvane · Settings", "Rigvane · Ρυθμίσεις"))
                     .with_inner_size([940.0, 680.0])
                     .with_min_inner_size([800.0, 520.0])
                     .with_taskbar(false)
@@ -911,7 +911,7 @@ impl eframe::App for App {
             );
             if self.focus_settings {
                 self.focus_settings = false;
-                ctx.send_viewport_cmd_to(ViewportId::from_hash_of("vitalpane-settings"), ViewportCommand::Focus);
+                ctx.send_viewport_cmd_to(ViewportId::from_hash_of("rigvane-settings"), ViewportCommand::Focus);
             }
             match action {
                 ui::Action::ResetTotals => self.net.reset(),
@@ -928,7 +928,7 @@ impl eframe::App for App {
                         c.run_now = true;
                     }
                 }
-                ui::Action::TestToast => notify::toast("VitalPane", t("Notifications work.", "Οι ειδοποιήσεις δουλεύουν.")),
+                ui::Action::TestToast => notify::toast("Rigvane", t("Notifications work.", "Οι ειδοποιήσεις δουλεύουν.")),
                 ui::Action::TestRemote => remote::test(&s.remote, self.remote_status.clone()),
                 ui::Action::FindTelegramChat => remote::find_chat(&s.remote.telegram_token, self.remote_status.clone(), self.telegram_chat.clone()),
                 ui::Action::CheckUpdate => {
@@ -993,14 +993,14 @@ fn main() -> eframe::Result {
     if demo.is_none() {
         platform::close_other_instances();
         migrate::run();
-        if let Some(dir) = eframe::storage_dir("VitalPane") {
+        if let Some(dir) = eframe::storage_dir("Rigvane") {
             guard::protect(&dir);
         }
     }
     let size = egui::vec2(280.0, 200.0);
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_title(if demo.is_some() { demo::TITLE } else { "VitalPane" })
+            .with_title(if demo.is_some() { demo::TITLE } else { "Rigvane" })
             .with_inner_size(size)
             .with_decorations(false)
             .with_transparent(true)
@@ -1015,8 +1015,8 @@ fn main() -> eframe::Result {
             })),
         persist_window: false,
         // The demo keeps its own (throw-away) settings file.
-        persistence_path: demo.map(|_| std::env::temp_dir().join("VitalPane-demo").join("app.ron")),
+        persistence_path: demo.map(|_| std::env::temp_dir().join("Rigvane-demo").join("app.ron")),
         ..Default::default()
     };
-    eframe::run_native("VitalPane", options, Box::new(move |cc| Ok(Box::new(App::new(cc, demo)))))
+    eframe::run_native("Rigvane", options, Box::new(move |cc| Ok(Box::new(App::new(cc, demo)))))
 }

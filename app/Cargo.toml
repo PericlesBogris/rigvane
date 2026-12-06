@@ -1,15 +1,15 @@
 [package]
-name = "vitalpane"
+name = "rigvane"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "VitalPane"
+name = "Rigvane"
 path = "src/main.rs"
 
 [dependencies]
-vitalpane-proto = { path = "../proto" }
+rigvane-proto = { path = "../proto" }
 eframe = { version = "0.38", default-features = false, features = ["glow", "persistence", "default_fonts", "clipboard"] }
 egui = "0.38"
 sysinfo = { version = "0.40", default-features = false, features = ["network", "system", "disk"] }

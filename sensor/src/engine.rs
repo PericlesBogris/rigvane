@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use vitalpane_proto::{tdie_offset, ErrorCode, Reading, Status};
+use rigvane_proto::{tdie_offset, ErrorCode, Reading, Status};
 
-use vitalpane_proto::cpu::{cpu_identity, cpu_kind, CpuKind};
+use rigvane_proto::cpu::{cpu_identity, cpu_kind, CpuKind};
 use crate::pawnio::{pawnio_dll_path, PawnIo};
 use crate::pci_mutex::PciMutex;
 use crate::{decode_family_model, held_reading, sample, sample_intel, MsrReader, Sample, SmnReader};

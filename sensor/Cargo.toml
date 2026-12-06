@@ -1,15 +1,15 @@
 [package]
-name = "vitalpane-sensor"
+name = "rigvane-sensor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "VitalPaneSensor"
+name = "RigvaneSensor"
 path = "src/main.rs"
 
 [dependencies]
-vitalpane-proto = { path = "../proto" }
+rigvane-proto = { path = "../proto" }
 
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8.1"

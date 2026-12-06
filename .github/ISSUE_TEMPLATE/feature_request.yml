@@ -1,11 +1,11 @@
 name: Feature request
-description: An idea for VitalPane
+description: An idea for Rigvane
 labels: [enhancement]
 body:
   - type: textarea
     id: idea
     attributes:
-      label: What would you like VitalPane to do?
+      label: What would you like Rigvane to do?
     validations:
       required: true
   - type: textarea

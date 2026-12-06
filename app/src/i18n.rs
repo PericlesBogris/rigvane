@@ -329,7 +329,7 @@ mod tests {
         assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
     }
 
-    /// `VP_DUMP=<file> cargo test -p vitalpane dump_texts -- --ignored` writes
+    /// `VP_DUMP=<file> cargo test -p rigvane dump_texts -- --ignored` writes
     /// every text with its Greek, one JSON object per line, for translators.
     #[test]
     #[ignore]

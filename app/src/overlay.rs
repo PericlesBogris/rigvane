@@ -1197,7 +1197,7 @@ pub fn draw_popup(p: &Painter, rect: Rect, s: &Settings, hover: Hover, sys: &Sys
             popup_row(p, row(0), t("NETWORK", "ΔΙΚΤΥΟ"), programs, true, &pal, k);
             let progs = sys.top.as_ref().map(|t| t.net.clone());
             match progs {
-                _ if !sys.sensor_live => popup_row(p, row(1), t("Needs VitalPane Sensor", "Χρειάζεται το VitalPane Sensor"), "", false, &pal, k),
+                _ if !sys.sensor_live => popup_row(p, row(1), t("Needs Rigvane Sensor", "Χρειάζεται το Rigvane Sensor"), "", false, &pal, k),
                 None => popup_row(p, row(1), "…", "", false, &pal, k),
                 Some(v) if v.is_empty() => popup_row(p, row(1), "—", "", false, &pal, k),
                 Some(v) => {
@@ -1318,7 +1318,7 @@ pub fn draw(p: &Painter, rect: Rect, s: &Settings, d: &Data) {
         }
         Style::Card => {
             let inner = rect.shrink(CARD_PAD * k);
-            p.text(inner.left_top(), Align2::LEFT_TOP, "VITALPANE", semibold(9.5 * k), with_alpha(pal.dim, 0.9));
+            p.text(inner.left_top(), Align2::LEFT_TOP, "RIGVANE", semibold(9.5 * k), with_alpha(pal.dim, 0.9));
             let label_right = if s.taskmgr_button == TaskMgrButton::Always { inner.right() - 24.0 * k } else { inner.right() };
             let label = if sh.net { d.net.active_label.clone() } else { d.sys.cpu_name.clone() };
             p.text(pos2(label_right, inner.top()), Align2::RIGHT_TOP, truncate(&label, 28), regular(9.5 * k), with_alpha(pal.dim, 0.75));

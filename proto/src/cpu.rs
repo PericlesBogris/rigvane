@@ -1,4 +1,4 @@
-//! Which CPU this is, and whether VitalPane Sensor can read its temperature.
+//! Which CPU this is, and whether Rigvane Sensor can read its temperature.
 
 /// (family, model) from CPUID leaf 1 EAX.
 pub fn decode_family_model(eax: u32) -> (u32, u32) {
@@ -8,7 +8,7 @@ pub fn decode_family_model(eax: u32) -> (u32, u32) {
     (family, model)
 }
 
-/// How VitalPane Sensor reads a CPU's temperature.
+/// How Rigvane Sensor reads a CPU's temperature.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CpuKind {
     /// AMD family 17h to 1Ah, through the AMDFamily17 module.

@@ -1,7 +1,7 @@
 //! Keeps the settings safe from versions that cannot read them. Without this
 //! the app would start with default settings and save them over the file, and
 //! whatever was in it (the servers, the look) would be gone for good. That
-//! happens when an older VitalPane starts (an old copy left to start with
+//! happens when an older Rigvane starts (an old copy left to start with
 //! Windows, say): it saves its defaults over a newer file it cannot read.
 
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ pub enum Outcome {
     Restored,
 }
 
-/// Run before the app reads its settings. A file saved by VitalPane 1.5.1 or
+/// Run before the app reads its settings. A file saved by Rigvane 1.5.1 or
 /// later (it carries `saved_by`) is copied to `BACKUP`. A file without that
 /// mark, or one that cannot be read, was last written by an older version:
 /// when there is a backup, the file is put aside as `REPLACED` (or `KEPT`
@@ -87,7 +87,7 @@ mod tests {
         ron::to_string(&HashMap::from([(eframe::APP_KEY.to_string(), settings.to_string()), ("egui".to_string(), "()".to_string())])).unwrap()
     }
     fn tmp(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("vitalpane-guard-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("rigvane-guard-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -178,7 +178,7 @@ mod tests {
         s.stamp();
         assert_eq!(s.saved_by, env!("CARGO_PKG_VERSION"));
     }
-    /// This PC's own file: `VP_FILE=<path to app.ron> cargo test -p vitalpane real_file -- --ignored --nocapture`.
+    /// This PC's own file: `VP_FILE=<path to app.ron> cargo test -p rigvane real_file -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn real_file() {

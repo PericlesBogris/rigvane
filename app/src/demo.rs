@@ -1,12 +1,12 @@
-//! `VitalPane.exe --demo <style> <theme> [--lang de] [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--page appearance|metrics|history|…]`: a second,
+//! `Rigvane.exe --demo <style> <theme> [--lang de] [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--page appearance|metrics|history|…]`: a second,
 //! throw-away instance with sample servers, used for screenshots. It does not
-//! close the running VitalPane, touch its settings or autostart, or show a tray icon.
+//! close the running Rigvane, touch its settings or autostart, or show a tray icon.
 
 use crate::overlay::Hover;
 use crate::probe::MonitorCfg;
 use crate::settings::{Anchor, Settings, Style, Theme};
 
-pub const TITLE: &str = "VitalPane demo";
+pub const TITLE: &str = "Rigvane demo";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Demo {
@@ -55,7 +55,7 @@ pub fn parse(args: &[String]) -> Option<Demo> {
     Some(Demo { style, theme, pos, scale, hover, page, lang })
 }
 
-/// Sample numbers for what only VitalPane Sensor sends (a game's frame rate,
+/// Sample numbers for what only Rigvane Sensor sends (a game's frame rate,
 /// CPU power, network use per program), so screenshots show them on any PC.
 /// `t` is seconds since start; the frame rate moves with it. Real CPU power
 /// stays; the real game and programs are replaced, so no screenshot shows them.
@@ -149,7 +149,7 @@ mod tests {
     }
     #[test]
     fn no_flag_no_demo() {
-        assert!(parse(&args(&["VitalPane.exe"])).is_none());
+        assert!(parse(&args(&["Rigvane.exe"])).is_none());
     }
     #[test]
     fn reads_style_and_theme() {

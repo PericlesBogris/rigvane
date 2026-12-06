@@ -4,7 +4,7 @@ use crate::i18n::t;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub const REPO: &str = "PericlesBogris/vitalpane";
+pub const REPO: &str = "PericlesBogris/rigvane";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Debug, Default)]
@@ -24,7 +24,7 @@ pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
-        .user_agent("VitalPane-updater")
+        .user_agent("Rigvane-updater")
         .tls_config(tls_config())
         .build()
         .into()
@@ -54,9 +54,9 @@ pub fn newer(remote: &str, local: &str) -> bool {
 
 /// Name of the release asset the updater installs: the build for this PC's kind of CPU.
 #[cfg(not(target_arch = "aarch64"))]
-pub const ASSET: &str = "VitalPane.exe";
+pub const ASSET: &str = "Rigvane.exe";
 #[cfg(target_arch = "aarch64")]
-pub const ASSET: &str = "VitalPane-arm64.exe";
+pub const ASSET: &str = "Rigvane-arm64.exe";
 
 /// A package manager that installed this copy and should also update it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,8 +68,8 @@ pub enum Manager {
 impl Manager {
     pub fn command(self) -> &'static str {
         match self {
-            Manager::Scoop => "scoop update vitalpane",
-            Manager::Winget => "winget upgrade PericlesBogris.VitalPane",
+            Manager::Scoop => "scoop update rigvane",
+            Manager::Winget => "winget upgrade PericlesBogris.Rigvane",
         }
     }
 }
@@ -198,23 +198,23 @@ mod tests {
     use super::*;
     #[test]
     fn package_managers_are_recognised_by_the_folder() {
-        assert_eq!(manager(r"C:\Users\x\scoop\apps\vitalpane\current\VitalPane.exe"), Some(Manager::Scoop));
-        assert_eq!(manager(r"D:\Tools\Scoop\Apps\vitalpane\1.3.0\VitalPane.exe"), Some(Manager::Scoop));
+        assert_eq!(manager(r"C:\Users\x\scoop\apps\rigvane\current\Rigvane.exe"), Some(Manager::Scoop));
+        assert_eq!(manager(r"D:\Tools\Scoop\Apps\rigvane\1.3.0\Rigvane.exe"), Some(Manager::Scoop));
         assert_eq!(
-            manager(r"C:\Users\x\AppData\Local\Microsoft\WinGet\Packages\PericlesBogris.VitalPane_Microsoft.Winget.Source_8wekyb3d8bbwe\VitalPane.exe"),
+            manager(r"C:\Users\x\AppData\Local\Microsoft\WinGet\Packages\PericlesBogris.Rigvane_Microsoft.Winget.Source_8wekyb3d8bbwe\Rigvane.exe"),
             Some(Manager::Winget)
         );
-        assert_eq!(manager(r"C:\Users\x\AppData\Local\Microsoft\WinGet\Links\VitalPane.exe"), Some(Manager::Winget));
-        assert_eq!(manager(r"C:\Program Files\WinGet\Packages\PericlesBogris.VitalPane_x\VitalPane.exe"), Some(Manager::Winget));
-        assert_eq!(manager(r"C:\Users\x\Downloads\VitalPane.exe"), None);
-        assert_eq!(manager(r"C:\scoopy\VitalPane.exe"), None);
-        assert_eq!(Manager::Scoop.command(), "scoop update vitalpane");
-        assert_eq!(Manager::Winget.command(), "winget upgrade PericlesBogris.VitalPane");
+        assert_eq!(manager(r"C:\Users\x\AppData\Local\Microsoft\WinGet\Links\Rigvane.exe"), Some(Manager::Winget));
+        assert_eq!(manager(r"C:\Program Files\WinGet\Packages\PericlesBogris.Rigvane_x\Rigvane.exe"), Some(Manager::Winget));
+        assert_eq!(manager(r"C:\Users\x\Downloads\Rigvane.exe"), None);
+        assert_eq!(manager(r"C:\scoopy\Rigvane.exe"), None);
+        assert_eq!(Manager::Scoop.command(), "scoop update rigvane");
+        assert_eq!(Manager::Winget.command(), "winget upgrade PericlesBogris.Rigvane");
     }
     #[test]
     fn pick_asset_exact_name() {
         let v = serde_json::json!({"assets":[
-            {"name":"VitalPaneSensor.exe","url":"u1"},{"name":"VitalPane.exe","url":"u2"}]});
+            {"name":"RigvaneSensor.exe","url":"u1"},{"name":"Rigvane.exe","url":"u2"}]});
         assert_eq!(pick_asset(&v).as_deref(), Some("u2"));
         assert_eq!(pick_asset(&serde_json::json!({"assets":[{"name":"Other.exe","url":"x"}]})), None);
     }

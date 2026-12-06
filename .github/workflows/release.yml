@@ -33,37 +33,37 @@ jobs:
         id: sha
         shell: pwsh
         run: |
-          $h = (Get-FileHash dist/VitalPane.exe -Algorithm SHA256).Hash.ToLower()
-          "$h  VitalPane.exe" | Set-Content -Encoding ascii dist/VitalPane.exe.sha256
+          $h = (Get-FileHash dist/Rigvane.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  Rigvane.exe" | Set-Content -Encoding ascii dist/Rigvane.exe.sha256
           "hash=$h" >> $env:GITHUB_OUTPUT
-          $a = (Get-FileHash dist/VitalPane-arm64.exe -Algorithm SHA256).Hash.ToLower()
-          "$a  VitalPane-arm64.exe" | Set-Content -Encoding ascii dist/VitalPane-arm64.exe.sha256
+          $a = (Get-FileHash dist/Rigvane-arm64.exe -Algorithm SHA256).Hash.ToLower()
+          "$a  Rigvane-arm64.exe" | Set-Content -Encoding ascii dist/Rigvane-arm64.exe.sha256
           "arm64=$a" >> $env:GITHUB_OUTPUT
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: VitalPane
+          name: Rigvane
           path: |
-            dist/VitalPane.exe
-            dist/VitalPane.exe.sha256
-            dist/VitalPane-arm64.exe
-            dist/VitalPane-arm64.exe.sha256
+            dist/Rigvane.exe
+            dist/Rigvane.exe.sha256
+            dist/Rigvane-arm64.exe
+            dist/Rigvane-arm64.exe.sha256
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
-            dist/VitalPane.exe
-            dist/VitalPane.exe.sha256
-            dist/VitalPane-arm64.exe
-            dist/VitalPane-arm64.exe.sha256
+            dist/Rigvane.exe
+            dist/Rigvane.exe.sha256
+            dist/Rigvane-arm64.exe
+            dist/Rigvane-arm64.exe.sha256
           body: |
-            **SHA-256** of `VitalPane.exe`: `${{ steps.sha.outputs.hash }}`
+            **SHA-256** of `Rigvane.exe`: `${{ steps.sha.outputs.hash }}`
 
-            **SHA-256** of `VitalPane-arm64.exe` (Windows on ARM): `${{ steps.sha.outputs.arm64 }}`
+            **SHA-256** of `Rigvane-arm64.exe` (Windows on ARM): `${{ steps.sha.outputs.arm64 }}`
 
-            Check it in PowerShell: `Get-FileHash .\VitalPane.exe`
+            Check it in PowerShell: `Get-FileHash .\Rigvane.exe`
           generate_release_notes: true
 
     outputs:
@@ -93,21 +93,21 @@ jobs:
           HASH: ${{ needs.windows.outputs.hash }}
           ARM64: ${{ needs.windows.outputs.arm64 }}
         run: |
-          if (-not (Test-Path bucket/vitalpane.json)) { throw "bucket/vitalpane.json is not on main: merge the release before tagging" }
+          if (-not (Test-Path bucket/rigvane.json)) { throw "bucket/rigvane.json is not on main: merge the release before tagging" }
           $v = $env:REF_NAME.TrimStart('v')
           $base = "https://github.com/$env:REPO/releases/download/v$v"
-          $m = Get-Content bucket/vitalpane.json -Raw | ConvertFrom-Json
+          $m = Get-Content bucket/rigvane.json -Raw | ConvertFrom-Json
           $m.version = $v
-          $m.architecture.'64bit'.url = "$base/VitalPane.exe"
+          $m.architecture.'64bit'.url = "$base/Rigvane.exe"
           $m.architecture.'64bit'.hash = $env:HASH
-          $m.architecture.arm64.url = "$base/VitalPane-arm64.exe#/VitalPane.exe"
+          $m.architecture.arm64.url = "$base/Rigvane-arm64.exe#/Rigvane.exe"
           $m.architecture.arm64.hash = $env:ARM64
-          ($m | ConvertTo-Json -Depth 10) + "`n" | Set-Content -NoNewline -Encoding utf8NoBOM bucket/vitalpane.json
+          ($m | ConvertTo-Json -Depth 10) + "`n" | Set-Content -NoNewline -Encoding utf8NoBOM bucket/rigvane.json
           git diff --stat
           if (git status --porcelain bucket) {
             git config user.name 'PericlesBogris'
             git config user.email '19520479+PericlesBogris@users.noreply.github.com'
-            git commit -m "Scoop: VitalPane $v" -- bucket/vitalpane.json
+            git commit -m "Scoop: Rigvane $v" -- bucket/rigvane.json
             git pull --rebase origin main
             git push origin HEAD:main
           }
@@ -133,4 +133,4 @@ jobs:
           if ($h -ne '63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413') { throw "wingetcreate.exe hash mismatch: $h" }
           $v = $env:REF_NAME.TrimStart('v')
           $base = "https://github.com/$env:REPO/releases/download/v$v"
-          ./wingetcreate.exe update PericlesBogris.VitalPane --version $v --urls "$base/VitalPane.exe|x64" "$base/VitalPane-arm64.exe|arm64" --submit --token $env:WINGET_TOKEN
+          ./wingetcreate.exe update PericlesBogris.Rigvane --version $v --urls "$base/Rigvane.exe|x64" "$base/Rigvane-arm64.exe|arm64" --submit --token $env:WINGET_TOKEN

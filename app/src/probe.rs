@@ -19,7 +19,7 @@ pub fn icmp_ping(ip: Ipv4Addr, timeout_ms: u32) -> Option<f32> {
         if h.is_null() || h as isize == -1 {
             return None;
         }
-        let data = *b"vitalpane-ping-32-byte-payload!!";
+        let data = *b"rigvane-ping-32-byte-payload!!";
         let mut buf = vec![0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + data.len() + 8];
         let n = IcmpSendEcho(
             h,
@@ -80,7 +80,7 @@ pub fn spawn_ping(target: Arc<Mutex<String>>) -> Arc<Mutex<PingState>> {
     let out = Arc::new(Mutex::new(PingState::default()));
     let shared = out.clone();
     std::thread::Builder::new()
-        .name("vitalpane-ping".into())
+        .name("rigvane-ping".into())
         .spawn(move || {
             let mut cache: Option<(String, Option<Ipv4Addr>, Instant)> = None;
             let mut st = PingState::default();
@@ -338,7 +338,7 @@ fn monitor_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
         .http_status_as_error(false)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 VitalPane")
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Rigvane")
         .tls_config(crate::update::tls_config())
         .build()
         .into()
@@ -348,7 +348,7 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
     let out = Arc::new(Mutex::new(MonShared::default()));
     let shared = out.clone();
     std::thread::Builder::new()
-        .name("vitalpane-monitors".into())
+        .name("rigvane-monitors".into())
         .spawn(move || {
             let agent = monitor_agent();
             let mut memory: HashMap<String, MonState> = HashMap::new();
@@ -408,7 +408,7 @@ pub fn spawn_monitors(cfg: Arc<Mutex<MonConfig>>) -> Arc<Mutex<MonShared>> {
                     if let Some((host, port)) = crate::ssl::https_host_port(&m.target).filter(|_| due) {
                         ssl_started.insert(key.clone());
                         let done = ssl_done.clone();
-                        let _ = std::thread::Builder::new().name("vitalpane-cert".into()).spawn(move || {
+                        let _ = std::thread::Builder::new().name("rigvane-cert".into()).spawn(move || {
                             let r = crate::ssl::fetch_not_after(&host, port).map(|t| crate::ssl::days_left(t, crate::ssl::now_unix())).map_err(|e| short_err(&e));
                             done.lock().unwrap().push((key, r));
                         });
@@ -539,7 +539,7 @@ mod ssl_timing_tests {
 #[cfg(test)]
 mod live_tests {
     use super::*;
-    /// Needs the internet: `cargo test -p vitalpane live_site -- --ignored --nocapture`.
+    /// Needs the internet: `cargo test -p rigvane live_site -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn live_site() {

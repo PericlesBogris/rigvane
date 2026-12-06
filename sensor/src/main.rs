@@ -1,8 +1,8 @@
-//! VitalPane Sensor. Without arguments it runs as the Windows service.
-//!   --self-install <sha256> [--pawnio-setup]  check its own bytes against <sha256>, copy itself and the PawnIO modules to Program Files\VitalPane,
+//! Rigvane Sensor. Without arguments it runs as the Windows service.
+//!   --self-install <sha256> [--pawnio-setup]  check its own bytes against <sha256>, copy itself and the PawnIO modules to Program Files\Rigvane,
 //!                     then register and start the service from there (elevated)
 //!   --self-uninstall  stop and remove the service, delete our files (elevated)
-//!   --install     register and start the service (only from Program Files\VitalPane)
+//!   --install     register and start the service (only from Program Files\Rigvane)
 //!   --stop        stop the service
 //!   --uninstall   stop and remove the service
 //!   --console [--module <path>]   print readings (run as administrator)
@@ -15,9 +15,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use vitalpane_sensor::engine::Engine;
-use vitalpane_sensor::files::{remove_install_files, sha256_matches, write_replace, BACKUP_FILE, MODULES, SENSOR_FILE};
-use vitalpane_sensor::{pawnio_setup, service};
+use rigvane_sensor::engine::Engine;
+use rigvane_sensor::files::{remove_install_files, sha256_matches, write_replace, BACKUP_FILE, MODULES, SENSOR_FILE};
+use rigvane_sensor::{pawnio_setup, service};
 
 fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
@@ -27,7 +27,7 @@ fn report(r: Result<(), String>) -> ! {
     match r {
         Ok(()) => std::process::exit(0),
         Err(e) => {
-            eprintln!("VitalPane Sensor: {e}");
+            eprintln!("Rigvane Sensor: {e}");
             std::process::exit(1)
         }
     }
@@ -40,7 +40,7 @@ fn restrict_dll_search() {
 }
 
 fn install_dir() -> Option<PathBuf> {
-    vitalpane_proto::program_files_dir().map(|p| p.join(vitalpane_sensor::INSTALL_DIR))
+    rigvane_proto::program_files_dir().map(|p| p.join(rigvane_sensor::INSTALL_DIR))
 }
 
 /// Run `exe arg` without a window; its exit code.
@@ -50,23 +50,41 @@ fn run(exe: &Path, arg: &str) -> i32 {
     std::process::Command::new(exe).arg(arg).creation_flags(CREATE_NO_WINDOW).status().ok().and_then(|s| s.code()).unwrap_or(1)
 }
 
+/// Remove the sensor of the app's old name (VitalPane Sensor): its service
+/// and its files in Program Files\VitalPane. Best effort: a leftover does no harm.
+fn remove_old_sensor() {
+    if let Err(e) = service::uninstall_old() {
+        eprintln!("Rigvane Sensor: old sensor: {e}");
+        return;
+    }
+    let Some(dir) = rigvane_proto::program_files_dir().map(|p| p.join(rigvane_sensor::OLD_INSTALL_DIR)) else { return };
+    // The old service process may need a moment to exit and release its exe.
+    for _ in 0..10 {
+        if rigvane_sensor::files::remove_old_install_files(&dir).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
 fn self_install(expected: &str, with_pawnio: bool) -> i32 {
     let (Some(dir), Ok(me)) = (install_dir(), std::env::current_exe()) else { return 2 };
     let Ok(bytes) = std::fs::read(&me) else { return 2 };
     // The staging folder is writable by the user: install exactly the bytes
-    // VitalPane embedded, read once, so a swapped file is refused.
+    // Rigvane embedded, read once, so a swapped file is refused.
     if !sha256_matches(&bytes, expected) {
         return 6;
     }
     if std::fs::create_dir_all(&dir).is_err() {
         return 2;
     }
+    remove_old_sensor();
     let mut restart = false;
     if with_pawnio && !pawnio_setup::is_installed() {
         match pawnio_setup::install(&me.with_file_name(pawnio_setup::SETUP_FILE), &dir) {
             Ok(r) => restart = r,
             Err(e) => {
-                eprintln!("VitalPane Sensor: PawnIO setup: {e:?}");
+                eprintln!("Rigvane Sensor: PawnIO setup: {e:?}");
                 return e.exit_code();
             }
         }
@@ -74,7 +92,7 @@ fn self_install(expected: &str, with_pawnio: bool) -> i32 {
     let target = dir.join(SENSOR_FILE);
     let backup = dir.join(BACKUP_FILE);
     if let Err(e) = service::stop() {
-        eprintln!("VitalPane Sensor: {e}");
+        eprintln!("Rigvane Sensor: {e}");
     }
     let had_old = target.exists() && std::fs::copy(&target, &backup).is_ok();
     if write_replace(&target, &bytes).is_err() || MODULES.iter().any(|(name, module)| write_replace(&dir.join(name), module).is_err()) {
@@ -92,9 +110,10 @@ fn self_install(expected: &str, with_pawnio: bool) -> i32 {
 }
 
 fn self_uninstall() -> i32 {
+    remove_old_sensor();
     // Works through the service manager, so also when the exe was deleted by hand.
     if let Err(e) = service::uninstall() {
-        eprintln!("VitalPane Sensor: {e}");
+        eprintln!("Rigvane Sensor: {e}");
         return 1;
     }
     let Some(dir) = install_dir() else { return 3 };
@@ -117,7 +136,7 @@ fn main() {
         let module = arg_value(&args, "--module").map(PathBuf::from).unwrap_or_else(service::module_path);
         let mut engine = Engine::new(module);
         loop {
-            print!("{}", vitalpane_proto::encode(&engine.tick()));
+            print!("{}", rigvane_proto::encode(&engine.tick()));
             std::thread::sleep(Duration::from_secs(2));
         }
     }
@@ -129,9 +148,9 @@ fn main() {
     }
     if has("--install") {
         let exe = std::env::current_exe().unwrap_or_default();
-        let pf = vitalpane_proto::program_files_dir().unwrap_or_default();
-        if !vitalpane_sensor::is_trusted_location(&exe, &pf) {
-            eprintln!("VitalPane Sensor: must be installed in {}", pf.join(vitalpane_sensor::INSTALL_DIR).display());
+        let pf = rigvane_proto::program_files_dir().unwrap_or_default();
+        if !rigvane_sensor::is_trusted_location(&exe, &pf) {
+            eprintln!("Rigvane Sensor: must be installed in {}", pf.join(rigvane_sensor::INSTALL_DIR).display());
             std::process::exit(5);
         }
         report(service::install());

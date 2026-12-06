@@ -24,7 +24,7 @@ pub fn work_area_px() -> Option<[i32; 4]> {
 }
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const VALUE: &str = "VitalPane";
+const VALUE: &str = "Rigvane";
 
 #[cfg(windows)]
 pub fn set_autostart(enable: bool) -> Result<(), String> {
@@ -84,7 +84,7 @@ pub fn covers(win: [i32; 4], mon: [i32; 4]) -> bool {
 }
 
 /// The process of the window in front when it fills its whole monitor (a
-/// full-screen or borderless game); never the desktop or VitalPane itself.
+/// full-screen or borderless game); never the desktop or Rigvane itself.
 #[cfg(windows)]
 pub fn full_screen_app() -> Option<u32> {
     use windows_sys::Win32::Foundation::RECT;
@@ -152,21 +152,25 @@ pub fn local_time(_unix: i64) -> String {
     String::new()
 }
 
-/// If NetPulse started with Windows, make VitalPane start instead: write the
-/// new entry first, then remove the old one.
+/// If VitalPane or NetPulse (the app's old names) started with Windows, make
+/// Rigvane start instead: write the new entry first, then remove the old ones.
 #[cfg(windows)]
 pub fn migrate_autostart() -> Result<(), String> {
     use winreg::enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE};
     use winreg::RegKey;
-    const OLD: &str = "NetPulse";
+    const OLD: [&str; 2] = ["VitalPane", "NetPulse"];
     let key = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_QUERY_VALUE)
         .map_err(|e| e.to_string())?;
-    if key.get_raw_value(OLD).is_err() {
+    let found: Vec<&str> = OLD.into_iter().filter(|o| key.get_raw_value(o).is_ok()).collect();
+    if found.is_empty() {
         return Ok(());
     }
     set_autostart(true)?;
-    key.delete_value(OLD).map_err(|e| e.to_string())
+    for o in found {
+        key.delete_value(o).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -322,15 +326,15 @@ pub fn open_url(url: &str) {
     }
 }
 
-/// True for another copy of the app: VitalPane*.exe, or NetPulse*.exe (the old
-/// name, also older versions saved under other file names). Never the sensor
-/// service (VitalPaneSensor.exe).
+/// True for another copy of the app: Rigvane*.exe, or VitalPane*.exe and
+/// NetPulse*.exe (its old names), also saved under other file names. Never
+/// the sensor service (RigvaneSensor.exe, VitalPaneSensor.exe).
 pub fn is_other_instance(exe_name: &str) -> bool {
     let n = exe_name.to_lowercase();
-    n.ends_with(".exe") && (n.starts_with("netpulse") || (n.starts_with("vitalpane") && !n.contains("sensor")))
+    n.ends_with(".exe") && !n.contains("sensor") && ["rigvane", "vitalpane", "netpulse"].iter().any(|p| n.starts_with(p))
 }
 
-/// Only one VitalPane may run: end any other copy (see `is_other_instance`).
+/// Only one Rigvane may run: end any other copy (see `is_other_instance`).
 /// Two copies would fight over the hotkeys and show two tray icons.
 pub fn close_other_instances() {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
@@ -369,10 +373,10 @@ mod tests {
     }
     #[test]
     fn other_instances() {
-        for n in ["VitalPane.exe", "vitalpane-v1.0.exe", "NetPulse.exe", "NetPulse-v1.5.exe"] {
+        for n in ["Rigvane.exe", "rigvane-v1.0.exe", "VitalPane.exe", "VitalPane-v1.5.0.exe", "NetPulse.exe", "NetPulse-v1.5.exe"] {
             assert!(is_other_instance(n), "{n}");
         }
-        for n in ["VitalPaneSensor.exe", "vitalpane-sensor.exe", "notepad.exe"] {
+        for n in ["RigvaneSensor.exe", "rigvane-sensor.exe", "VitalPaneSensor.exe", "notepad.exe"] {
             assert!(!is_other_instance(n), "{n}");
         }
     }

@@ -1,4 +1,4 @@
-//! VitalPane Sensor: reads the CPU temperature through PawnIO.
+//! Rigvane Sensor: reads the CPU temperature through PawnIO.
 
 pub mod activity;
 pub mod files;
@@ -6,7 +6,7 @@ pub mod location;
 pub use location::*;
 pub mod sampler;
 pub use sampler::*;
-pub use vitalpane_proto::cpu::{decode_family_model, is_supported};
+pub use rigvane_proto::cpu::{decode_family_model, is_supported};
 
 #[cfg(windows)]
 pub mod engine;

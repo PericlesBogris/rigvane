@@ -1,14 +1,14 @@
 //! Installs the PawnIO driver during `--self-install`, when it is missing.
-//! VitalPane (not this program) downloads the official installer into the
+//! Rigvane (not this program) downloads the official installer into the
 //! staging folder. That folder is writable by the user, so the elevated side
 //! reads the file once, accepts only the exact release it was built for,
-//! moves it to Program Files\VitalPane (administrators only), checks the
+//! moves it to Program Files\Rigvane (administrators only), checks the
 //! digital signature there and only then runs it.
 
 use std::path::Path;
 use std::time::Duration;
 
-pub use vitalpane_proto::pawnio_setup::{FILE as SETUP_FILE, SHA256, SIZE};
+pub use rigvane_proto::pawnio_setup::{FILE as SETUP_FILE, SHA256, SIZE};
 
 #[derive(Debug, PartialEq)]
 pub enum SetupError {
@@ -187,7 +187,7 @@ mod tests {
     use super::*;
 
     fn temp_file(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!("vitalpane-setup-{name}-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("rigvane-setup-{name}-{}", std::process::id()));
         std::fs::write(&p, bytes).unwrap();
         p
     }
@@ -209,15 +209,15 @@ mod tests {
     }
     #[test]
     fn refuses_a_missing_file() {
-        let p = std::env::temp_dir().join("vitalpane-setup-not-there.exe");
-        assert_eq!(checked_bytes(&p, 3, &vitalpane_proto::sha256_hex(b"abc")), Err(SetupError::Missing));
+        let p = std::env::temp_dir().join("rigvane-setup-not-there.exe");
+        assert_eq!(checked_bytes(&p, 3, &rigvane_proto::sha256_hex(b"abc")), Err(SetupError::Missing));
     }
     #[test]
     fn accepts_only_the_expected_bytes() {
         let p = temp_file("ok", b"abc");
-        let h = vitalpane_proto::sha256_hex(b"abc");
+        let h = rigvane_proto::sha256_hex(b"abc");
         assert_eq!(checked_bytes(&p, 3, &h), Ok(b"abc".to_vec()));
-        assert_eq!(checked_bytes(&p, 3, &vitalpane_proto::sha256_hex(b"abd")), Err(SetupError::WrongFile));
+        assert_eq!(checked_bytes(&p, 3, &rigvane_proto::sha256_hex(b"abd")), Err(SetupError::WrongFile));
         assert_eq!(checked_bytes(&p, 4, &h), Err(SetupError::WrongFile), "size is checked before reading");
         std::fs::remove_file(p).unwrap();
     }
@@ -239,7 +239,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn install_refuses_the_wrong_file_and_leaves_nothing() {
-        let dir = std::env::temp_dir().join(format!("vitalpane-setup-dir-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rigvane-setup-dir-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let staged = temp_file("staged.exe", b"MZ swapped by someone");
         assert_eq!(install(&staged, &dir), Err(SetupError::WrongFile));
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     #[ignore]
     fn the_real_installer_passes() {
-        let p = vitalpane_proto::program_files_dir().unwrap().join("PawnIO").join("uninstall.exe");
+        let p = rigvane_proto::program_files_dir().unwrap().join("PawnIO").join("uninstall.exe");
         assert!(checked_bytes(&p, SIZE, SHA256).is_ok());
         assert_eq!(verify(&p), Ok(()));
     }

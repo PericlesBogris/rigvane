@@ -1,4 +1,5 @@
-//! One-time move from NetPulse (the app's old name): settings and autostart.
+//! One-time move from the app's old names, VitalPane and before it NetPulse:
+//! settings, autostart and the notification name.
 
 use std::path::Path;
 
@@ -17,14 +18,31 @@ pub fn import_settings(old_dir: &Path, new_dir: &Path) -> std::io::Result<bool> 
     Ok(true)
 }
 
-/// Bring settings and autostart over from NetPulse. Runs before the UI starts.
-/// The stored GitHub token is dropped on the first save: `Settings` no longer
-/// has that field, and unknown fields are ignored when loading.
+/// The settings of the first old folder that has any, once: nothing when
+/// `new_dir` already has its own. Returns which folder they came from.
+pub fn import_first(old_dirs: &[&Path], new_dir: &Path) -> std::io::Result<Option<usize>> {
+    if new_dir.join(FILE).exists() {
+        return Ok(None);
+    }
+    for (i, old) in old_dirs.iter().enumerate() {
+        if import_settings(old, new_dir)? {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+/// Bring settings and autostart over from the old names. Runs before the UI
+/// starts. Fields the app no longer has (NetPulse's GitHub token) are ignored
+/// when loading and dropped on the first save.
 pub fn run() {
-    if let (Some(old), Some(new)) = (eframe::storage_dir("NetPulse"), eframe::storage_dir("VitalPane")) {
-        let _ = import_settings(&old, &new);
+    if let Some(new) = eframe::storage_dir("Rigvane") {
+        let olds: Vec<_> = ["VitalPane", "NetPulse"].into_iter().filter_map(eframe::storage_dir).collect();
+        let olds: Vec<&Path> = olds.iter().map(|p| p.as_path()).collect();
+        let _ = import_first(&olds, &new);
     }
     let _ = crate::platform::migrate_autostart();
+    crate::notify::forget_old_name();
 }
 
 #[cfg(test)]
@@ -32,8 +50,31 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    #[test]
+    fn the_newest_old_name_wins() {
+        let (vp, np, new) = (tmp("from-vp"), tmp("from-np"), tmp("to-rv"));
+        std::fs::remove_dir_all(&new).unwrap();
+        std::fs::write(vp.join(FILE), "vitalpane").unwrap();
+        std::fs::write(np.join(FILE), "netpulse").unwrap();
+        assert_eq!(import_first(&[&vp, &np], &new).unwrap(), Some(0));
+        assert_eq!(std::fs::read_to_string(new.join(FILE)).unwrap(), "vitalpane");
+    }
+
+    #[test]
+    fn netpulse_settings_come_over_when_there_are_no_vitalpane_ones() {
+        let (vp, np, new) = (tmp("none-vp"), tmp("only-np"), tmp("to-rv2"));
+        std::fs::remove_dir_all(&new).unwrap();
+        std::fs::write(np.join(FILE), "netpulse").unwrap();
+        assert_eq!(import_first(&[&vp, &np], &new).unwrap(), Some(1));
+        assert_eq!(std::fs::read_to_string(new.join(FILE)).unwrap(), "netpulse");
+        // and only once: the next start finds its own file
+        std::fs::write(vp.join(FILE), "vitalpane").unwrap();
+        assert_eq!(import_first(&[&vp, &np], &new).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(new.join(FILE)).unwrap(), "netpulse");
+    }
+
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("vitalpane-migrate-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("rigvane-migrate-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

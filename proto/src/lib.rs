@@ -1,10 +1,10 @@
-//! Message and temperature math shared by VitalPane and VitalPane Sensor.
+//! Message and temperature math shared by Rigvane and Rigvane Sensor.
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// Named pipe the sensor service writes readings to.
-pub const PIPE_NAME: &str = r"\\.\pipe\VitalPaneSensor";
+pub const PIPE_NAME: &str = r"\\.\pipe\RigvaneSensor";
 /// Longest line a reader accepts.
 pub const MAX_LINE: usize = 4096;
 /// A reading this old (or older) is no longer shown.
@@ -153,7 +153,7 @@ mod known_folder;
 #[cfg(windows)]
 pub use known_folder::program_files_dir;
 
-/// The PawnIO driver installer VitalPane downloads when PawnIO is missing.
+/// The PawnIO driver installer Rigvane downloads when PawnIO is missing.
 /// One exact release: the elevated sensor refuses anything else.
 pub mod pawnio_setup {
     pub const VERSION: &str = "2.2.0";

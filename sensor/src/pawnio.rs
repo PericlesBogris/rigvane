@@ -26,7 +26,7 @@ pub fn pawnio_dll_path() -> Option<PathBuf> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
-    let dir = from_registry.or_else(|| vitalpane_proto::program_files_dir().map(|p| p.join("PawnIO")))?;
+    let dir = from_registry.or_else(|| rigvane_proto::program_files_dir().map(|p| p.join("PawnIO")))?;
     let dll = dir.join("PawnIOLib.dll");
     dll.is_file().then_some(dll)
 }

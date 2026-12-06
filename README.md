@@ -1,26 +1,26 @@
 <div align="center">
 
-<img src="assets/screenshots/hero.png" alt="VitalPane widgets on a desktop: two Card widgets with network graph, CPU, GPU, RAM, VRAM, ping and server status, and two Compact widgets. Network per app, CPU temperature and watts, FPS in games, speed test, ping and server uptime">
+<img src="assets/screenshots/hero.png" alt="Rigvane widgets on a desktop: two Card widgets with network graph, CPU, GPU, RAM, VRAM, ping and server status, and two Compact widgets. Network per app, CPU temperature and watts, FPS in games, speed test, ping and server uptime">
 
 Network speed and which programs use it, CPU, GPU, RAM and VRAM, CPU and GPU
 temperatures and power, FPS in your games, a speed test, ping, and whether your
 servers are up. Right on your desktop, from a single native exe.
 
-[![Latest release](https://img.shields.io/github/v/release/PericlesBogris/vitalpane?label=download&color=4fc3f7)](https://github.com/PericlesBogris/vitalpane/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/PericlesBogris/vitalpane/total?color=4cd964)](https://github.com/PericlesBogris/vitalpane/releases)
+[![Latest release](https://img.shields.io/github/v/release/PericlesBogris/rigvane?label=download&color=4fc3f7)](https://github.com/PericlesBogris/rigvane/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/PericlesBogris/rigvane/total?color=4cd964)](https://github.com/PericlesBogris/rigvane/releases)
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)](#download)
-[![License: MIT](https://img.shields.io/github/license/PericlesBogris/vitalpane)](LICENSE)
-[![Build](https://img.shields.io/github/actions/workflow/status/PericlesBogris/vitalpane/release.yml?label=build)](https://github.com/PericlesBogris/vitalpane/actions)
+[![License: MIT](https://img.shields.io/github/license/PericlesBogris/rigvane)](LICENSE)
+[![Build](https://img.shields.io/github/actions/workflow/status/PericlesBogris/rigvane/release.yml?label=build)](https://github.com/PericlesBogris/rigvane/actions)
 
-[**Download VitalPane.exe**](https://github.com/PericlesBogris/vitalpane/releases/latest) · [Features](#features) · [CPU temperature](#cpu-temperature) · [Build](#build-from-source)
+[**Download Rigvane.exe**](https://github.com/PericlesBogris/rigvane/releases/latest) · [Features](#features) · [CPU temperature](#cpu-temperature) · [Build](#build-from-source)
 
 </div>
 
 ---
 
-## Why VitalPane
+## Why Rigvane
 
-- **One file, no installer.** Download `VitalPane.exe` (about 9 MB), run it, done.
+- **One file, no installer.** Download `Rigvane.exe` (about 9 MB), run it, done.
 - **One widget instead of three tools.** What usually takes a Rainmeter skin, a hardware monitor running in the background and an FPS overlay.
 - **Real CPU temperature and power on AMD Ryzen and Intel Core** without keeping LibreHardwareMonitor running in the background.
 - **FPS in your games.** Frame rate and 1% low of the full-screen game in front, with no overlay injected into the game.
@@ -69,7 +69,7 @@ servers are up. Right on your desktop, from a single native exe.
 | **Who is using it** | Hover over CPU, RAM or GPU to see the five busiest programs, over the network speed for the programs using the network most, over a drive for free space and speed |
 | **Volume mixer** | Volume and mute for each program playing sound and for the output device, with a level meter. In the settings (also from the tray menu) and, optionally, on the widget: the mouse wheel on a row changes its volume, a click on the speaker mutes it. Uses Windows' own audio sessions |
 | **Speed test** | Download, upload and ping against Cloudflare's speed test servers, run when you ask, with your earlier results kept |
-| **Temperatures and power** | CPU temperature and power in watts on AMD Ryzen and Intel Core through the optional VitalPane Sensor; GPU temperature and power on NVIDIA cards |
+| **Temperatures and power** | CPU temperature and power in watts on AMD Ryzen and Intel Core through the optional Rigvane Sensor; GPU temperature and power on NVIDIA cards |
 | **History** | Graphs of network, CPU, GPU, RAM, temperatures, CPU power, ping and game frame rate over the last 5 minutes to 24 hours |
 | **Ping** | Latency graph and packet loss to any host |
 | **Servers & sites** | HTTP, TCP (`host:port`) and ping checks, notifications when a site goes down or comes back, uptime and reply times of the last 24 hours, days left on each site's TLS certificate |
@@ -86,22 +86,22 @@ Shortcuts: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> shows or hides the widget
 
 ## Download
 
-1. Get **`VitalPane.exe`** from the [latest release](https://github.com/PericlesBogris/vitalpane/releases/latest).
+1. Get **`Rigvane.exe`** from the [latest release](https://github.com/PericlesBogris/rigvane/releases/latest).
 2. Run it. It appears in the bottom-right corner and in the tray.
 
 Or install it with [Scoop](https://scoop.sh):
 
 ```powershell
-scoop bucket add vitalpane https://github.com/PericlesBogris/vitalpane
-scoop install vitalpane/vitalpane
+scoop bucket add rigvane https://github.com/PericlesBogris/rigvane
+scoop install rigvane/rigvane
 ```
 
-Scoop then keeps it up to date with `scoop update vitalpane`.
+Scoop then keeps it up to date with `scoop update rigvane`.
 
-On a Windows on ARM PC (Snapdragon), take **`VitalPane-arm64.exe`** instead. It is the
+On a Windows on ARM PC (Snapdragon), take **`Rigvane-arm64.exe`** instead. It is the
 same app built natively; it has no CPU temperature sensor, because the sensor reads x86 CPUs.
 
-Each release lists the file's **SHA-256**. Check it with `Get-FileHash .\VitalPane.exe` in PowerShell.
+Each release lists the file's **SHA-256**. Check it with `Get-FileHash .\Rigvane.exe` in PowerShell.
 
 The exe is not code-signed yet, so Windows SmartScreen may say it comes from an
 unknown publisher. Choose **More info → Run anyway** if you trust this
@@ -110,19 +110,19 @@ repository, or [build it yourself](#build-from-source).
 ## CPU temperature
 
 Windows does not give normal programs the CPU temperature of Ryzen or Intel Core processors.
-Reading it takes a kernel driver and administrator rights. VitalPane keeps the
+Reading it takes a kernel driver and administrator rights. Rigvane keeps the
 widget itself unprivileged and moves that one job into a tiny Windows service:
 
-In VitalPane: **Settings → What it shows → Enable CPU temperature**, then approve the one UAC prompt.
+In Rigvane: **Settings → What it shows → Enable CPU temperature**, then approve the one UAC prompt.
 
 The driver it uses is [PawnIO](https://pawnio.eu), signed and open source. If PawnIO
-is not on your PC yet, VitalPane downloads its official installer (3.4 MB) from the
+is not on your PC yet, Rigvane downloads its official installer (3.4 MB) from the
 [author's GitHub releases](https://github.com/namazso/PawnIO.Setup/releases), and the
-elevated step runs it only if it is exactly the release VitalPane was built for
+elevated step runs it only if it is exactly the release Rigvane was built for
 (SHA-256) and carries the author's valid digital signature. You can also install PawnIO yourself first; then nothing is downloaded.
 
-Enabling then copies `VitalPaneSensor.exe` and the PawnIO modules `AMDFamily17.bin` and
-`IntelMSR.bin` to `C:\Program Files\VitalPane\` and registers the `VitalPaneSensor` service
+Enabling then copies `RigvaneSensor.exe` and the PawnIO modules `AMDFamily17.bin` and
+`IntelMSR.bin` to `C:\Program Files\Rigvane\` and registers the `RigvaneSensor` service
 (LocalSystem, starts with Windows, restarts itself if it fails). The service
 reads the CPU temperature and energy registers (AMD family 17h to 1Ah: Ryzen,
 Threadripper; Intel Core and newer). From Windows' own event log (ETW) it counts, per
@@ -133,22 +133,22 @@ network connections and accepts no input. It loads only Windows' own DLLs and Pa
 The frame rate, the CPU power and the network use per program need the sensor.
 (The PawnIO download above is done by the widget, not by the service.)
 
-**Uninstall** on the same page removes the service and the files VitalPane
+**Uninstall** on the same page removes the service and the files Rigvane
 copied (the folder too, if nothing else is left in it). Uninstall the sensor
-before you delete `VitalPane.exe`. PawnIO stays, because other
+before you delete `Rigvane.exe`. PawnIO stays, because other
 programs may use it; remove it from Windows' **Installed apps** if you want. To remove it by hand, run as administrator:
 
 ```powershell
-sc.exe stop VitalPaneSensor
-sc.exe delete VitalPaneSensor
-Remove-Item "$env:ProgramFiles\VitalPane" -Recurse
+sc.exe stop RigvaneSensor
+sc.exe delete RigvaneSensor
+Remove-Item "$env:ProgramFiles\Rigvane" -Recurse
 ```
 
-Other CPUs and PCs without the sensor: VitalPane reads the CPU temperature from
+Other CPUs and PCs without the sensor: Rigvane reads the CPU temperature from
 LibreHardwareMonitor or OpenHardwareMonitor when one of them is running.
 
 Intel support is new in 1.2.0 and was written without an Intel PC at hand. If the
-temperature looks wrong on yours, please [open an issue](https://github.com/PericlesBogris/vitalpane/issues/new/choose)
+temperature looks wrong on yours, please [open an issue](https://github.com/PericlesBogris/rigvane/issues/new/choose)
 with your CPU model.
 
 ## Build from source
@@ -159,22 +159,22 @@ Needs Rust (stable, MSVC toolchain) and the Visual Studio C++ Build Tools.
 .\build.ps1
 ```
 
-This builds the sensor, embeds it in the app and writes `dist\VitalPane.exe`.
-A plain `cargo build -p vitalpane` also works, but that exe cannot install the sensor.
+This builds the sensor, embeds it in the app and writes `dist\Rigvane.exe`.
+A plain `cargo build -p rigvane` also works, but that exe cannot install the sensor.
 
 Tests: `cargo test --workspace`
 
 Releases: push a tag `vX.Y.Z` matching `version` in `Cargo.toml`. GitHub Actions
-builds `VitalPane.exe` and `VitalPane-arm64.exe` and attaches them, with their SHA-256, to the release,
+builds `Rigvane.exe` and `Rigvane-arm64.exe` and attaches them, with their SHA-256, to the release,
 then points the Scoop manifest in `bucket/` at the new version.
 
 ## Contributing
 
-Bug reports are welcome in [Issues](https://github.com/PericlesBogris/vitalpane/issues),
-questions and ideas in [Discussions](https://github.com/PericlesBogris/vitalpane/discussions).
+Bug reports are welcome in [Issues](https://github.com/PericlesBogris/rigvane/issues),
+questions and ideas in [Discussions](https://github.com/PericlesBogris/rigvane/discussions).
 Want to help with code or a translation? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[good first issues](https://github.com/PericlesBogris/vitalpane/labels/good%20first%20issue).
-If VitalPane is useful to you, a ⭐ helps other people find it.
+[good first issues](https://github.com/PericlesBogris/rigvane/labels/good%20first%20issue).
+If Rigvane is useful to you, a ⭐ helps other people find it.
 
 ## License
 

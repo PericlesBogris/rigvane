@@ -12,14 +12,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::activity::{Activity, Source};
-use vitalpane_proto::{Fps, NetUse};
+use rigvane_proto::{Fps, NetUse};
 use windows_sys::core::GUID;
 use windows_sys::Win32::System::Diagnostics::Etw::*;
 
 pub type Shared = Arc<Mutex<Activity>>;
 static SHARED: OnceLock<Shared> = OnceLock::new();
 
-const SESSION: &str = "VitalPane Sensor Activity";
+const SESSION: &str = "Rigvane Sensor Activity";
 /// Event times are FILETIME: 100 ns steps.
 const TICKS_PER_SEC: i64 = 10_000_000;
 const RETRY: Duration = Duration::from_secs(30);
@@ -181,7 +181,7 @@ pub fn start() -> Option<Shared> {
         .clone();
     if first {
         std::thread::Builder::new()
-            .name("vitalpane-etw".into())
+            .name("rigvane-etw".into())
             .spawn(|| loop {
                 let _ = run();
                 std::thread::sleep(RETRY);

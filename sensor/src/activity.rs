@@ -2,7 +2,7 @@
 //! two sensor ticks. Times are performance-counter ticks.
 
 use std::collections::{HashMap, VecDeque};
-use vitalpane_proto::{Fps, NetUse, MAX_FPS, MAX_NET};
+use rigvane_proto::{Fps, NetUse, MAX_FPS, MAX_NET};
 
 /// Which event marked a frame. A program can show up in more than one (a
 /// DirectX game also passes through the kernel); its rate is the busiest one,

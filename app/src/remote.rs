@@ -82,18 +82,18 @@ pub fn telegram_body(chat: &str, title: &str, text: &str) -> serde_json::Value {
 }
 
 pub fn discord_body(title: &str, text: &str) -> serde_json::Value {
-    serde_json::json!({ "username": "VitalPane", "content": format!("**{title}**\n{text}").trim() })
+    serde_json::json!({ "username": "Rigvane", "content": format!("**{title}**\n{text}").trim() })
 }
 
 pub fn webhook_body(event: Event, title: &str, text: &str, unix: i64) -> serde_json::Value {
-    serde_json::json!({ "source": "VitalPane", "event": event.name(), "title": title, "message": text, "time": unix })
+    serde_json::json!({ "source": "Rigvane", "event": event.name(), "title": title, "message": text, "time": unix })
 }
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .http_status_as_error(false)
-        .user_agent(concat!("VitalPane/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Rigvane/", env!("CARGO_PKG_VERSION")))
         .tls_config(crate::update::tls_config())
         .build()
         .into()
@@ -186,7 +186,7 @@ impl Outbox {
             let text = all.iter().map(|x| if x.event == Event::Several { x.text.clone() } else { format!("{}: {}", x.title, x.text) }).collect::<Vec<_>>().join("\n");
             let count = all.iter().map(|x| if x.event == Event::Several { x.text.lines().count() } else { 1 }).sum::<usize>();
             let last = rest.last().map(|x| x.ch.clone()).unwrap_or_default();
-            m = Message { ch: last, event: Event::Several, title: format!("VitalPane: {count}"), text, at: all.iter().map(|x| x.at).min().unwrap_or(now), tries: all.iter().map(|x| x.tries).max().unwrap_or(0), not_before: now };
+            m = Message { ch: last, event: Event::Several, title: format!("Rigvane: {count}"), text, at: all.iter().map(|x| x.at).min().unwrap_or(now), tries: all.iter().map(|x| x.tries).max().unwrap_or(0), not_before: now };
         }
         Some(m)
     }
@@ -206,7 +206,7 @@ static WAKE: std::sync::Condvar = std::sync::Condvar::new();
 fn sender() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        let _ = std::thread::Builder::new().name("vitalpane-notify".into()).spawn(|| loop {
+        let _ = std::thread::Builder::new().name("rigvane-notify".into()).spawn(|| loop {
             {
                 let mut o = OUTBOX.lock().unwrap();
                 while o.is_empty() {
@@ -246,7 +246,7 @@ pub fn test(ch: &Channels, status: Status) {
         *s = Some(Ok(crate::i18n::t("Sending…", "Αποστολή…").into()));
     }
     std::thread::spawn(move || {
-        let r = send_now(&ch, Event::Test, "VitalPane", crate::i18n::t("Test notification: this channel works.", "Δοκιμαστική ειδοποίηση: αυτό το κανάλι δουλεύει."));
+        let r = send_now(&ch, Event::Test, "Rigvane", crate::i18n::t("Test notification: this channel works.", "Δοκιμαστική ειδοποίηση: αυτό το κανάλι δουλεύει."));
         let text = if r.is_empty() {
             Err(crate::i18n::t("Nothing is filled in yet.", "Δεν έχει συμπληρωθεί τίποτα ακόμα.").to_string())
         } else {
@@ -324,7 +324,7 @@ mod tests {
         let mut o = outbox_with(t0, &[(Event::Up, "Back up", "GitHub"), (Event::Up, "Back up", "Wikipedia"), (Event::Ssl, "Certificate", "x.org: 5 days")]);
         let m = o.next(t0).unwrap();
         assert_eq!(m.event, Event::Several);
-        assert_eq!(m.title, "VitalPane: 3");
+        assert_eq!(m.title, "Rigvane: 3");
         assert_eq!(m.text, "Back up: GitHub\nBack up: Wikipedia\nCertificate: x.org: 5 days");
         assert!(o.next(t0).is_none());
     }
@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(telegram_body(" 42 ", "x", "")["chat_id"], "42");
         assert_eq!(discord_body("Site DOWN", "")["content"], "**Site DOWN**");
         let w = webhook_body(Event::Down, "t", "m", 5);
-        assert_eq!((w["event"].as_str(), w["time"].as_i64(), w["source"].as_str()), (Some("down"), Some(5), Some("VitalPane")));
+        assert_eq!((w["event"].as_str(), w["time"].as_i64(), w["source"].as_str()), (Some("down"), Some(5), Some("Rigvane")));
     }
     #[test]
     fn the_latest_chat_is_found() {

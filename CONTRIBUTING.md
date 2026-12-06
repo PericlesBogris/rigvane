@@ -1,20 +1,20 @@
-# Contributing to VitalPane
+# Contributing to Rigvane
 
 Thanks for wanting to help! Bug reports, ideas, translations and code are all welcome.
 
 ## Reporting a bug
 
-Open an [issue](https://github.com/PericlesBogris/vitalpane/issues/new/choose) and include:
+Open an [issue](https://github.com/PericlesBogris/rigvane/issues/new/choose) and include:
 
-- your VitalPane version (Settings → Updates) and Windows version,
+- your Rigvane version (Settings → Updates) and Windows version,
 - your CPU and GPU, if the problem is about temperatures or usage,
 - what you expected and what happened, with a screenshot if it helps.
 
-Questions and ideas that are not bugs fit best in [Discussions](https://github.com/PericlesBogris/vitalpane/discussions).
+Questions and ideas that are not bugs fit best in [Discussions](https://github.com/PericlesBogris/rigvane/discussions).
 
 ## Good first contributions
 
-Look for issues labelled [`good first issue`](https://github.com/PericlesBogris/vitalpane/labels/good%20first%20issue).
+Look for issues labelled [`good first issue`](https://github.com/PericlesBogris/rigvane/labels/good%20first%20issue).
 Translations are a great start. Every interface text is written in place as
 `t("English", "Ελληνικά")`; every other language has a table in `app/src/locales/`
 with one line per text: `("English text", "translation")`.
@@ -28,10 +28,10 @@ with one line per text: `("English text", "translation")`.
 - **Add a new text to the app:** add its line to every table. If you do not speak a
   language, copy the English for now.
 
-`cargo test -p vitalpane every_table_matches_the_app` lists any text a table is
+`cargo test -p rigvane every_table_matches_the_app` lists any text a table is
 missing, any line whose English no longer exists in the code, and any `{placeholder}`
 that a translation lost. To see the app in a language:
-`cargo run -p vitalpane -- --demo card glass --lang de --page appearance`.
+`cargo run -p rigvane -- --demo card glass --lang de --page appearance`.
 
 ## Building
 
@@ -39,22 +39,22 @@ You need Rust (stable, MSVC toolchain) and the Visual Studio C++ Build Tools.
 
 ```powershell
 cargo test --workspace     # all tests
-.\build.ps1                # dist\VitalPane.exe with the sensor embedded
+.\build.ps1                # dist\Rigvane.exe with the sensor embedded
 ```
 
-`cargo run -p vitalpane` starts the widget without the embedded sensor, which is
+`cargo run -p rigvane` starts the widget without the embedded sensor, which is
 enough for most UI work.
 
-For screenshots, `cargo run -p vitalpane -- --demo <style> <theme> [--lang de] [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--page history]`
+For screenshots, `cargo run -p rigvane -- --demo <style> <theme> [--lang de] [--pos X,Y] [--scale S] [--hover cpu|ram|gpu|disk|servers] [--page history]`
 starts an extra copy with sample servers and its own throw-away settings. It leaves your
-running VitalPane, its settings and its autostart alone. The README images were made this way.
+running Rigvane, its settings and its autostart alone. The README images were made this way.
 
 ## Project layout
 
 | Folder | What lives there |
 |---|---|
 | `app/` | The widget: egui UI, network, system and ping probes, settings, tray, updates |
-| `sensor/` | VitalPane Sensor, the small Windows service that reads the CPU temperature (AMD Ryzen, Intel Core) through PawnIO |
+| `sensor/` | Rigvane Sensor, the small Windows service that reads the CPU temperature (AMD Ryzen, Intel Core) through PawnIO |
 | `proto/` | What the two share: the pipe protocol, CPU detection, hashing |
 | `third_party/PawnIO/` | The signed PawnIO modules (LGPL-2.1-or-later) |
 

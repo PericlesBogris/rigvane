@@ -190,7 +190,7 @@ fn agent() -> ureq::Agent {
         .timeout_connect(Some(STALL))
         .timeout_per_read(Some(STALL))
         .timeout_per_write(Some(STALL))
-        .user_agent(concat!("VitalPane/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Rigvane/", env!("CARGO_PKG_VERSION")))
         .tls_config(crate::update::tls_config())
         .build()
         .into()
@@ -335,7 +335,7 @@ pub fn start(shared: &Shared) -> bool {
     }
     let shared = shared.clone();
     std::thread::Builder::new()
-        .name("vitalpane-speedtest".into())
+        .name("rigvane-speedtest".into())
         .spawn(move || {
             let phase = match run(&shared) {
                 Ok(r) => Phase::Done(r),

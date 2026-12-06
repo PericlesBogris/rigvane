@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(filetime_to_unix(134_116_992_000_000_000), 1_767_225_600);
     }
 
-    /// Needs the internet: `cargo test -p vitalpane live_ssl -- --ignored --nocapture`.
+    /// Needs the internet: `cargo test -p rigvane live_ssl -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn live_ssl() {

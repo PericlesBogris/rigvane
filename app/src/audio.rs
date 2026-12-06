@@ -215,7 +215,7 @@ impl Mixer {
         let asked = Arc::new(Mutex::new(Instant::now()));
         let (tx, rx) = mpsc::channel();
         let (v, a) = (view.clone(), asked.clone());
-        let started = std::thread::Builder::new().name("vitalpane-audio".into()).spawn(move || {
+        let started = std::thread::Builder::new().name("rigvane-audio".into()).spawn(move || {
             #[cfg(windows)]
             win::run(&v, &a, &rx);
             #[cfg(not(windows))]
@@ -616,7 +616,7 @@ mod tests {
     }
 }
 
-/// `cargo test -p vitalpane real_mixer -- --ignored --nocapture` prints what
+/// `cargo test -p rigvane real_mixer -- --ignored --nocapture` prints what
 /// this PC is playing. It only reads.
 #[cfg(test)]
 #[test]

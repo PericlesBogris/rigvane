@@ -441,7 +441,7 @@ fn sidebar(ui: &mut Ui, page: &mut Page, action: &mut Action) {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(1.0);
-            ui.label(RichText::new("VitalPane").font(semibold(17.0)).color(TEXT));
+            ui.label(RichText::new("Rigvane").font(semibold(17.0)).color(TEXT));
             ui.label(RichText::new(format!("v{}", update::VERSION)).font(regular(11.0)).color(SUB));
         });
     });
@@ -484,7 +484,7 @@ fn sidebar(ui: &mut Ui, page: &mut Page, action: &mut Action) {
         ui.label(RichText::new(t("The X closes only this window.", "Το Χ κλείνει μόνο αυτό το παράθυρο.")).font(regular(10.5)).color(SUB.gamma_multiply(0.8)));
         ui.add_space(4.0);
         if icon_button_sized(ui, ic::POWER, t("Quit", "Έξοδος"), false, Some(vec2(w, 34.0)), BAD)
-            .on_hover_text(t("Closes VitalPane completely", "Κλείνει τελείως το VitalPane"))
+            .on_hover_text(t("Closes Rigvane completely", "Κλείνει τελείως το Rigvane"))
             .clicked()
         {
             *action = Action::Quit;
@@ -814,7 +814,7 @@ fn page_metrics(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
     row(ui, t("Temperatures", "Θερμοκρασίες"), Some(t("Next to CPU and GPU. Yellow from 70°C, red from 82°C.", "Δίπλα σε CPU και GPU. Κίτρινο από 70°C, κόκκινο από 82°C.")), |ui| {
         toggle(ui, &mut s.show_temps);
     });
-    row(ui, t("Games (FPS)", "Παιχνίδια (FPS)"), Some(t("While a full-screen game is in front: frames per second and the 1% low (the slowest 1% of frames). Needs VitalPane Sensor, below.", "Όσο ένα παιχνίδι σε πλήρη οθόνη είναι μπροστά: καρέ ανά δευτερόλεπτο και το 1% low (το πιο αργό 1% των καρέ). Χρειάζεται το VitalPane Sensor, παρακάτω.")), |ui| {
+    row(ui, t("Games (FPS)", "Παιχνίδια (FPS)"), Some(t("While a full-screen game is in front: frames per second and the 1% low (the slowest 1% of frames). Needs Rigvane Sensor, below.", "Όσο ένα παιχνίδι σε πλήρη οθόνη είναι μπροστά: καρέ ανά δευτερόλεπτο και το 1% low (το πιο αργό 1% των καρέ). Χρειάζεται το Rigvane Sensor, παρακάτω.")), |ui| {
         toggle(ui, &mut s.show_game);
     });
     row(ui, t("Volume mixer", "Μίκτης έντασης"), Some(t("Your device's volume and the programs playing now. The mouse wheel on a row changes its volume, a click on the speaker mutes it, a click on the bar sets it.", "Η ένταση της συσκευής σου και τα προγράμματα που παίζουν τώρα. Η ροδέλα του ποντικιού πάνω σε μια γραμμή αλλάζει την ένταση, ένα κλικ στο ηχείο τη σιγάζει, ένα κλικ στη μπάρα την ορίζει.")), |ui| {
@@ -904,7 +904,7 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
     };
     row(
         ui,
-        "VitalPane Sensor",
+        "Rigvane Sensor",
         Some(t("A small Windows service that reads the CPU temperature and power (AMD Ryzen, Intel Core) through PawnIO, and counts game frames and network use per program from Windows' own event log. The widget itself stays without administrator rights.", "Μικρή υπηρεσία των Windows που διαβάζει τη θερμοκρασία και την κατανάλωση του επεξεργαστή (AMD Ryzen, Intel Core) μέσω PawnIO και μετράει τα καρέ των παιχνιδιών και τη χρήση δικτύου ανά πρόγραμμα από το αρχείο συμβάντων των ίδιων των Windows. Το widget μένει χωρίς δικαιώματα διαχειριστή.")),
         |ui| pill(ui, &status, col),
     );
@@ -971,15 +971,15 @@ fn sensor_section(ui: &mut Ui, live: &Live, action: &mut Action) {
             ic::INFO,
             ACCENT,
             t(
-                "The sensor reads AMD Ryzen and Threadripper (family 17h to 1Ah) and Intel Core CPUs. On other CPUs VitalPane takes the temperature from LibreHardwareMonitor if it is running.",
-                "Ο αισθητήρας διαβάζει AMD Ryzen και Threadripper (family 17h έως 1Ah) και Intel Core. Σε άλλους επεξεργαστές το VitalPane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει.",
+                "The sensor reads AMD Ryzen and Threadripper (family 17h to 1Ah) and Intel Core CPUs. On other CPUs Rigvane takes the temperature from LibreHardwareMonitor if it is running.",
+                "Ο αισθητήρας διαβάζει AMD Ryzen και Threadripper (family 17h έως 1Ah) και Intel Core. Σε άλλους επεξεργαστές το Rigvane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει.",
             ),
         ),
         SensorView::NotInstalled => note(
             ui,
             ic::INFO,
             ACCENT,
-            t("Enabling asks for administrator permission once and copies the sensor to Program Files\\VitalPane. Without it, VitalPane takes the temperature from LibreHardwareMonitor if it is running.", "Η ενεργοποίηση ζητά άδεια διαχειριστή μία φορά και αντιγράφει τον αισθητήρα στο Program Files\\VitalPane. Χωρίς αυτόν, το VitalPane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει."),
+            t("Enabling asks for administrator permission once and copies the sensor to Program Files\\Rigvane. Without it, Rigvane takes the temperature from LibreHardwareMonitor if it is running.", "Η ενεργοποίηση ζητά άδεια διαχειριστή μία φορά και αντιγράφει τον αισθητήρα στο Program Files\\Rigvane. Χωρίς αυτόν, το Rigvane παίρνει τη θερμοκρασία από το LibreHardwareMonitor αν τρέχει."),
         ),
         _ => {}
     }
@@ -1014,7 +1014,7 @@ fn page_network(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
             s.history_secs = h as usize;
         }
     });
-    row(ui, t("Session totals & peak", "Σύνολα συνεδρίας & peak"), Some(t("How much data passed since VitalPane started.", "Πόσα δεδομένα πέρασαν από τότε που άνοιξε το VitalPane.")), |ui| {
+    row(ui, t("Session totals & peak", "Σύνολα συνεδρίας & peak"), Some(t("How much data passed since Rigvane started.", "Πόσα δεδομένα πέρασαν από τότε που άνοιξε το Rigvane.")), |ui| {
         toggle(ui, &mut s.show_totals);
         if ui.button(t("Reset", "Μηδενισμός")).clicked() {
             *action = Action::ResetTotals;
@@ -1340,8 +1340,8 @@ fn page_alerts(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) 
             ic::WARNING,
             BAD,
             t(
-                "Windows could not encrypt a token or address, so it was not saved: it works until VitalPane closes. Try again after signing out and back in to Windows.",
-                "Τα Windows δεν μπόρεσαν να κρυπτογραφήσουν ένα token ή μια διεύθυνση, οπότε δεν αποθηκεύτηκε: δουλεύει μέχρι να κλείσει το VitalPane. Ξαναδοκίμασε αφού αποσυνδεθείς και ξανασυνδεθείς στα Windows.",
+                "Windows could not encrypt a token or address, so it was not saved: it works until Rigvane closes. Try again after signing out and back in to Windows.",
+                "Τα Windows δεν μπόρεσαν να κρυπτογραφήσουν ένα token ή μια διεύθυνση, οπότε δεν αποθηκεύτηκε: δουλεύει μέχρι να κλείσει το Rigvane. Ξαναδοκίμασε αφού αποσυνδεθείς και ξανασυνδεθείς στα Windows.",
             ),
         );
     }
@@ -1536,7 +1536,7 @@ fn page_history(ui: &mut Ui, s: &Settings, live: &Live) {
     if live.history.columns(Series::Fps, live.now, range, 64).iter().any(Option::is_some) {
         chart(ui, live, range, t("Game frame rate", "Καρέ παιχνιδιού"), &[Line { series: Series::Fps, label: "FPS", color: GOOD }], &history::nice_ceiling, &|v| format!("{v:.0} fps"));
     }
-    note(ui, ic::INFO, SUB, t("The history is kept in memory since VitalPane started, for up to 24 hours. Nothing is written to disk.", "Το ιστορικό κρατιέται στη μνήμη από τότε που ξεκίνησε το VitalPane, έως 24 ώρες. Τίποτα δεν γράφεται στον δίσκο."));
+    note(ui, ic::INFO, SUB, t("The history is kept in memory since Rigvane started, for up to 24 hours. Nothing is written to disk.", "Το ιστορικό κρατιέται στη μνήμη από τότε που ξεκίνησε το Rigvane, έως 24 ώρες. Τίποτα δεν γράφεται στον δίσκο."));
 }
 
 fn page_sound(ui: &mut Ui, live: &Live, action: &mut Action) {
@@ -1673,7 +1673,7 @@ fn page_updates(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action)
             app_logo(ui, 48.0);
             ui.add_space(6.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new(format!("VitalPane {}", update::VERSION)).font(semibold(18.0)).color(TEXT));
+                ui.label(RichText::new(format!("Rigvane {}", update::VERSION)).font(semibold(18.0)).color(TEXT));
                 let (msg, col) = match live.update {
                     update::Status::Idle => (t("Not checked yet", "Δεν έχει γίνει έλεγχος").to_string(), SUB),
                     update::Status::Checking => (t("Checking…", "Έλεγχος…").to_string(), SUB),

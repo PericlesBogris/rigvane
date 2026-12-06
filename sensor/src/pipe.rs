@@ -38,11 +38,11 @@ fn create(sd: &Sd, first: bool) -> Option<HANDLE> {
     let open_mode = PIPE_ACCESS_OUTBOUND | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
     let h = unsafe {
         CreateNamedPipeW(
-            w(vitalpane_proto::PIPE_NAME).as_ptr(),
+            w(rigvane_proto::PIPE_NAME).as_ptr(),
             open_mode,
             PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             INSTANCES,
-            vitalpane_proto::MAX_LINE as u32,
+            rigvane_proto::MAX_LINE as u32,
             0,
             0,
             &sa,
@@ -109,7 +109,7 @@ pub fn start(latest: Latest, stop: Arc<AtomicBool>) -> Result<(), String> {
         let (latest, stop) = (latest.clone(), stop.clone());
         let p = Pipe(h);
         std::thread::Builder::new()
-            .name("vitalpane-pipe".into())
+            .name("rigvane-pipe".into())
             .spawn(move || serve(p, latest, stop))
             .map_err(|e| e.to_string())?;
     }

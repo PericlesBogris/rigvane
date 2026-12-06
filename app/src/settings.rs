@@ -272,7 +272,7 @@ impl Metric {
     }
 }
 
-/// A value that may have been written by a newer VitalPane.
+/// A value that may have been written by a newer Rigvane.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Lenient<T> {
@@ -307,7 +307,7 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient")]
     pub theme: Theme,
     /// Follow Windows (Light or Glass) instead of `theme`. Kept apart from
-    /// `theme` so that an older VitalPane can still read the file.
+    /// `theme` so that an older Rigvane can still read the file.
     pub theme_auto: bool,
     /// Use `accent` and `accent2` instead of the theme's two graph colours.
     pub custom_colors: bool,
@@ -343,7 +343,7 @@ pub struct Settings {
     /// Drives left out of the widget, by letter ("D:").
     pub hidden_disks: Vec<String>,
     pub show_battery: bool,
-    /// Frame rate while a full-screen game is in front (needs VitalPane Sensor).
+    /// Frame rate while a full-screen game is in front (needs Rigvane Sensor).
     pub show_game: bool,
     /// The volume mixer on the widget: the device and the programs playing.
     pub show_sound: bool,
@@ -378,7 +378,7 @@ pub struct Settings {
     pub ssl_warned: std::collections::HashMap<String, i64>,
     /// Speed test results, oldest first.
     pub speed_tests: Vec<crate::speedtest::Result>,
-    /// Version of VitalPane that saved the file. Versions before 1.5.1 do not
+    /// Version of Rigvane that saved the file. Versions before 1.5.1 do not
     /// know it and leave it out, which is how `guard` tells their files apart.
     pub saved_by: String,
     // updates
@@ -525,7 +525,7 @@ mod tests {
         let s = Settings { theme: Theme::Neon, theme_auto: true, ..Settings::default() };
         assert_eq!(s.palette().bg, Theme::auto(SYSTEM_LIGHT.load(Ordering::Relaxed)).palette().bg);
     }
-    /// A file from a newer VitalPane, in the real file format (RON).
+    /// A file from a newer Rigvane, in the real file format (RON).
     #[test]
     fn choices_from_a_newer_version_do_not_reset_the_rest() {
         let s: Settings = ron::from_str(
@@ -540,7 +540,7 @@ mod tests {
         assert_eq!((s.theme, s.units, s.iface, s.opacity, s.autostart), (Theme::Neon, Units::Bits, Iface::Named("Ethernet".into()), 0.5, true));
         assert_eq!(s.monitors.len(), 1);
     }
-    /// What VitalPane 1.1.0 wrote, shortened: it must load, with nothing reset.
+    /// What Rigvane 1.1.0 wrote, shortened: it must load, with nothing reset.
     #[test]
     fn a_file_saved_by_1_1_0_loads() {
         let s: Settings = ron::from_str(

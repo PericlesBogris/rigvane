@@ -1,9 +1,9 @@
-//! Windows toast notifications shown as "VitalPane" with its own icon,
+//! Windows toast notifications shown as "Rigvane" with its own icon,
 //! plus the alert rules for temperatures and ping.
 
 use std::time::{Duration, Instant};
 
-const APP_ID: &str = "HydraWeb.VitalPane";
+const APP_ID: &str = "HydraWeb.Rigvane";
 
 /// Register an AppUserModelID so toasts carry our name and icon
 /// (works for unpackaged apps on Windows 10/11).
@@ -14,19 +14,35 @@ pub fn init() {
     let dir = std::env::var("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir())
-        .join("VitalPane");
+        .join("Rigvane");
     let _ = std::fs::create_dir_all(&dir);
     let icon = dir.join("icon.png");
     let _ = std::fs::write(&icon, include_bytes!("../assets/icon.png"));
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if let Ok((key, _)) = hkcu.create_subkey(format!(r"Software\Classes\AppUserModelId\{APP_ID}")) {
-        let _ = key.set_value("DisplayName", &"VitalPane");
+        let _ = key.set_value("DisplayName", &"Rigvane");
         let _ = key.set_value("IconUri", &icon.display().to_string());
     }
 }
 
 #[cfg(not(windows))]
 pub fn init() {}
+
+/// Remove what the app registered under its old name (VitalPane): the
+/// notification name and its icon.
+#[cfg(windows)]
+pub fn forget_old_name() {
+    use winreg::enums::HKEY_CURRENT_USER;
+    let _ = winreg::RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(r"Software\Classes\AppUserModelId\HydraWeb.VitalPane");
+    if let Ok(dir) = std::env::var("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("VitalPane")) {
+        let _ = std::fs::remove_file(dir.join("icon.png"));
+        // only if nothing else is in it
+        let _ = std::fs::remove_dir(&dir);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn forget_old_name() {}
 
 #[cfg(windows)]
 pub fn toast(title: &str, body: &str) {
@@ -36,7 +52,7 @@ pub fn toast(title: &str, body: &str) {
         let ok = Toast::new(APP_ID).title(&title).text1(&body).duration(TD::Short).show();
         if ok.is_err() {
             let _ = Toast::new(Toast::POWERSHELL_APP_ID)
-                .title(&format!("VitalPane · {title}"))
+                .title(&format!("Rigvane · {title}"))
                 .text1(&body)
                 .show();
         }
