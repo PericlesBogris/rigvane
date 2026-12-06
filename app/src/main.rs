@@ -205,7 +205,7 @@ impl App {
             st.visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
         });
 
-        let s: Settings = match demo {
+        let mut s: Settings = match demo {
             Some(d) => demo::settings(d),
             // A first start speaks the Windows display language when there is a table for it.
             None => cc.storage.and_then(|st| eframe::get_value(st, eframe::APP_KEY)).unwrap_or_else(|| Settings {
@@ -213,6 +213,8 @@ impl App {
                 ..Settings::default()
             }),
         };
+        // Marked as this version from the start, so the first save changes nothing else.
+        s.stamp();
         i18n::set(s.language);
         let mut net = NetMonitor::new();
         net.tick(&s.iface, s.history_secs);
@@ -900,6 +902,7 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.s.stamp();
         eframe::set_value(storage, eframe::APP_KEY, &self.s);
     }
 
@@ -919,7 +922,7 @@ fn main() -> eframe::Result {
         platform::close_other_instances();
         migrate::run();
         if let Some(dir) = eframe::storage_dir("VitalPane") {
-            guard::keep_unreadable(&dir);
+            guard::protect(&dir);
         }
     }
     let size = egui::vec2(280.0, 200.0);

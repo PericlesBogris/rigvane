@@ -1,6 +1,8 @@
-//! Keeps a copy of a settings file this version cannot read. Without it the
-//! app would start with default settings and save them over the file, and
-//! whatever was in it (the servers, the look) would be gone for good.
+//! Keeps the settings safe from versions that cannot read them. Without this
+//! the app would start with default settings and save them over the file, and
+//! whatever was in it (the servers, the look) would be gone for good. That
+//! happens when an older VitalPane starts (an old copy left to start with
+//! Windows, say): it saves its defaults over a newer file it cannot read.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -9,6 +11,55 @@ use crate::settings::Settings;
 
 const FILE: &str = "app.ron";
 pub const KEPT: &str = "app.unreadable.ron";
+/// The last settings file this version (or a newer one) saved.
+pub const BACKUP: &str = "app.backup.ron";
+/// A file that gave way to the backup.
+pub const REPLACED: &str = "app.replaced.ron";
+
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Nothing,
+    BackedUp,
+    Restored,
+}
+
+/// Run before the app reads its settings. A file saved by VitalPane 1.5.1 or
+/// later (it carries `saved_by`) is copied to `BACKUP`. A file without that
+/// mark, or one that cannot be read, was last written by an older version:
+/// when there is a backup, the file is put aside as `REPLACED` (or `KEPT`
+/// when unreadable) and the backup takes its place. A missing file stays
+/// missing, so removing the settings still starts afresh.
+pub fn protect(dir: &Path) -> Outcome {
+    let file = dir.join(FILE);
+    let Ok(text) = std::fs::read_to_string(&file) else { return Outcome::Nothing };
+    let stored = stored_settings(&text);
+    if let Some(Ok(s)) = &stored {
+        if !s.saved_by.is_empty() {
+            return match std::fs::copy(&file, dir.join(BACKUP)) {
+                Ok(_) => Outcome::BackedUp,
+                Err(_) => Outcome::Nothing,
+            };
+        }
+    }
+    let unreadable = matches!(stored, Some(Err(_)));
+    let backup_ok = std::fs::read_to_string(dir.join(BACKUP))
+        .ok()
+        .and_then(|b| stored_settings(&b))
+        .is_some_and(|b| b.is_ok_and(|b| !b.saved_by.is_empty()));
+    if unreadable {
+        keep_unreadable(dir);
+    }
+    if !backup_ok {
+        return Outcome::Nothing;
+    }
+    if !unreadable && std::fs::copy(&file, dir.join(REPLACED)).is_err() {
+        return Outcome::Nothing;
+    }
+    match std::fs::copy(dir.join(BACKUP), &file) {
+        Ok(_) => Outcome::Restored,
+        Err(_) => Outcome::Nothing,
+    }
+}
 
 /// The settings stored in the text of eframe's storage file: `None` when the
 /// file holds none yet, `Some(Err)` when they are there but cannot be read.
@@ -61,6 +112,71 @@ mod tests {
         std::fs::write(d.join(FILE), file_with(&ron::to_string(&Settings::default()).unwrap())).unwrap();
         assert!(!keep_unreadable(&d) && !d.join(KEPT).exists());
         assert!(!keep_unreadable(&tmp("empty")));
+    }
+    fn saved(by: &str, opacity: f32) -> String {
+        file_with(&ron::to_string(&Settings { saved_by: by.into(), opacity, ..Settings::default() }).unwrap())
+    }
+    fn opacity_in(path: &Path) -> f32 {
+        stored_settings(&std::fs::read_to_string(path).unwrap()).unwrap().unwrap().opacity
+    }
+
+    #[test]
+    fn a_file_this_app_saved_is_backed_up() {
+        let d = tmp("backup");
+        std::fs::write(d.join(FILE), saved("1.5.1", 0.4)).unwrap();
+        assert_eq!(protect(&d), Outcome::BackedUp);
+        assert_eq!(opacity_in(&d.join(BACKUP)), 0.4);
+    }
+    #[test]
+    fn a_file_an_older_version_rewrote_gives_way_to_the_backup() {
+        let d = tmp("older");
+        std::fs::write(d.join(BACKUP), saved("1.5.1", 0.4)).unwrap();
+        // an older version read nothing it knew and saved its defaults, without the mark
+        let defaults = saved("", 0.88);
+        std::fs::write(d.join(FILE), &defaults).unwrap();
+        assert_eq!(protect(&d), Outcome::Restored);
+        assert_eq!(opacity_in(&d.join(FILE)), 0.4);
+        assert_eq!(std::fs::read_to_string(d.join(REPLACED)).unwrap(), defaults);
+    }
+    #[test]
+    fn an_unreadable_file_gives_way_to_the_backup_and_is_kept() {
+        let d = tmp("broken");
+        std::fs::write(d.join(BACKUP), saved("1.5.1", 0.4)).unwrap();
+        std::fs::write(d.join(FILE), "{ \"app\": \"(cut off").unwrap();
+        assert_eq!(protect(&d), Outcome::Restored);
+        assert_eq!(opacity_in(&d.join(FILE)), 0.4);
+        assert_eq!(std::fs::read_to_string(d.join(KEPT)).unwrap(), "{ \"app\": \"(cut off");
+    }
+    #[test]
+    fn without_a_backup_an_unmarked_file_is_left_alone() {
+        // the first start after updating from a version without the mark
+        let d = tmp("first");
+        let old = saved("", 0.5);
+        std::fs::write(d.join(FILE), &old).unwrap();
+        assert_eq!(protect(&d), Outcome::Nothing);
+        assert_eq!(std::fs::read_to_string(d.join(FILE)).unwrap(), old);
+        assert!(!d.join(BACKUP).exists());
+    }
+    #[test]
+    fn a_missing_file_is_not_brought_back() {
+        // no file at all: a first start, or settings removed on purpose
+        let d = tmp("missing");
+        std::fs::write(d.join(BACKUP), saved("1.5.1", 0.4)).unwrap();
+        assert_eq!(protect(&d), Outcome::Nothing);
+        assert!(!d.join(FILE).exists());
+    }
+    #[test]
+    fn fields_from_a_newer_version_are_skipped_not_fatal() {
+        // a newer file may hold fields this version does not know: text, lists of names, maps
+        let text = file_with("(opacity:0.4,saved_by_future:\"9.9.9\",future_list:[Net,Gpu,Moon],future_map:{\"a\":(x:1)})");
+        assert_eq!(stored_settings(&text).unwrap().unwrap().opacity, 0.4);
+    }
+    #[test]
+    fn saving_marks_the_file_with_this_version() {
+        let mut s = Settings::default();
+        assert!(s.saved_by.is_empty());
+        s.stamp();
+        assert_eq!(s.saved_by, env!("CARGO_PKG_VERSION"));
     }
     /// This PC's own file: `VP_FILE=<path to app.ron> cargo test -p vitalpane real_file -- --ignored --nocapture`.
     #[test]

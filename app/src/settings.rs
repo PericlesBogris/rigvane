@@ -376,6 +376,9 @@ pub struct Settings {
     pub ssl_warned: std::collections::HashMap<String, i64>,
     /// Speed test results, oldest first.
     pub speed_tests: Vec<crate::speedtest::Result>,
+    /// Version of VitalPane that saved the file. Versions before 1.5.1 do not
+    /// know it and leave it out, which is how `guard` tells their files apart.
+    pub saved_by: String,
     // updates
     pub check_updates: bool,
     // task manager shortcut
@@ -437,6 +440,7 @@ impl Default for Settings {
             remote_alerts: false,
             ssl_warned: Default::default(),
             speed_tests: Vec::new(),
+            saved_by: String::new(),
             check_updates: true,
             taskmgr_button: TaskMgrButton::Hover,
         }
@@ -460,6 +464,10 @@ impl Settings {
             pal.up = Color32::from_rgb(r, g, b);
         }
         pal
+    }
+    /// Mark the settings as saved by this version.
+    pub fn stamp(&mut self) {
+        self.saved_by = env!("CARGO_PKG_VERSION").into();
     }
     /// The order to draw in, for the Card style or for the others: the user's,
     /// with anything it leaves out added in the built-in order.
