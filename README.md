@@ -3,8 +3,9 @@
 <img src="assets/screenshots/hero.png" alt="Rigvane widgets on a desktop: two Card widgets with network graph, CPU, GPU, RAM, VRAM, ping and server status, and two Compact widgets. Network per app, CPU temperature and watts, FPS in games, speed test, ping and server uptime">
 
 Network speed and which programs use it, CPU, GPU, RAM and VRAM, CPU and GPU
-temperatures and power, FPS in your games, a speed test, ping, and whether your
-servers are up. Right on your desktop, from a single native exe.
+temperatures and power, FPS in your games, a speed test, ping, the volume of
+each program, and whether your servers are up. Right on your desktop, from a
+single native exe.
 
 [![Latest release](https://img.shields.io/github/v/release/PericlesBogris/rigvane?label=download&color=4fc3f7)](https://github.com/PericlesBogris/rigvane/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/PericlesBogris/rigvane/total?color=4cd964)](https://github.com/PericlesBogris/rigvane/releases)
@@ -100,6 +101,10 @@ Scoop then keeps it up to date with `scoop update rigvane`.
 
 On a Windows on ARM PC (Snapdragon), take **`Rigvane-arm64.exe`** instead. It is the
 same app built natively; it has no CPU temperature sensor, because the sensor reads x86 CPUs.
+
+**Used VitalPane?** That was this app's name until 2.0.0. It updates itself to
+Rigvane and brings your settings and start-with-Windows along; Scoop installs
+made as `vitalpane` keep updating too.
 
 Each release lists the file's **SHA-256**. Check it with `Get-FileHash .\Rigvane.exe` in PowerShell.
 
