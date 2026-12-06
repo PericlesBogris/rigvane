@@ -78,7 +78,6 @@ fn self_install(expected: &str, with_pawnio: bool) -> i32 {
     if std::fs::create_dir_all(&dir).is_err() {
         return 2;
     }
-    remove_old_sensor();
     let mut restart = false;
     if with_pawnio && !pawnio_setup::is_installed() {
         match pawnio_setup::install(&me.with_file_name(pawnio_setup::SETUP_FILE), &dir) {
@@ -103,6 +102,8 @@ fn self_install(expected: &str, with_pawnio: bool) -> i32 {
         return 2;
     }
     let _ = std::fs::remove_file(&backup);
+    // Only now that the new sensor is in place, so a failed install keeps the old one.
+    remove_old_sensor();
     match run(&target, "--install") {
         0 if restart => 9,
         code => code,

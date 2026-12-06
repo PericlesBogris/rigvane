@@ -149,6 +149,10 @@ sc.exe delete RigvaneSensor
 Remove-Item "$env:ProgramFiles\Rigvane" -Recurse
 ```
 
+The sensor from before 2.0.0 was called VitalPane Sensor. Rigvane still reads
+it, and **Update sensor** replaces it. To remove it by hand, use `VitalPaneSensor`
+and `$env:ProgramFiles\VitalPane` in the commands above.
+
 Other CPUs and PCs without the sensor: Rigvane reads the CPU temperature from
 LibreHardwareMonitor or OpenHardwareMonitor when one of them is running.
 

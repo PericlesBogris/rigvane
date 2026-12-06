@@ -132,13 +132,16 @@ pub fn uninstall_old() -> Result<(), String> {
 }
 
 fn uninstall_named(name: &str) -> Result<(), String> {
-    stop_named(name)?;
+    // Delete even when the stop failed or timed out: the service manager then
+    // removes the service as soon as it stops, and it never starts again.
+    let stopped = stop_named(name);
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).map_err(|e| e.to_string())?;
     match manager.open_service(name, ServiceAccess::DELETE) {
-        Ok(s) => s.delete().map_err(|e| e.to_string()),
-        Err(e) if not_found(&e) => Ok(()),
-        Err(e) => Err(e.to_string()),
+        Ok(s) => s.delete().map_err(|e| e.to_string())?,
+        Err(e) if not_found(&e) => {}
+        Err(e) => return Err(e.to_string()),
     }
+    stopped
 }
 
 /// Hand the process to the service control manager.

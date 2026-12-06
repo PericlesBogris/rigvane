@@ -5,6 +5,9 @@ use std::time::Duration;
 
 /// Named pipe the sensor service writes readings to.
 pub const PIPE_NAME: &str = r"\\.\pipe\RigvaneSensor";
+/// Pipe of the sensor from before the app was renamed (VitalPane Sensor). It
+/// writes the same messages, so the app reads it until the sensor is updated.
+pub const OLD_PIPE_NAME: &str = r"\\.\pipe\VitalPaneSensor";
 /// Longest line a reader accepts.
 pub const MAX_LINE: usize = 4096;
 /// A reading this old (or older) is no longer shown.

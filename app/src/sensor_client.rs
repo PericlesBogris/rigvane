@@ -17,6 +17,9 @@ pub fn sensor_value(latest: Option<(&Reading, Duration)>) -> Option<f32> {
     r.cpu_c.filter(|t| plausible(*t))
 }
 
+/// The sensor's pipe, then the one of the old VitalPane Sensor.
+const SENSOR_PIPES: [&str; 2] = [rigvane_proto::PIPE_NAME, rigvane_proto::OLD_PIPE_NAME];
+
 /// Keep reading the sensor pipe on a background thread; reconnects every 5 s.
 pub fn spawn() -> SensorShared {
     let shared: SensorShared = Arc::new(Mutex::new(None));
@@ -24,7 +27,7 @@ pub fn spawn() -> SensorShared {
     std::thread::Builder::new()
         .name("rigvane-sensor-client".into())
         .spawn(move || loop {
-            if let Ok(f) = open_pipe(rigvane_proto::PIPE_NAME) {
+            if let Some(f) = SENSOR_PIPES.iter().find_map(|name| open_pipe(name).ok()) {
                 read_lines(f, &out);
             }
             std::thread::sleep(Duration::from_secs(5));
@@ -65,6 +68,12 @@ fn read_lines(f: std::fs::File, out: &SensorShared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_vitalpane_sensor_is_read_until_it_is_updated() {
+        // the new pipe first; the old sensor speaks the same messages
+        assert_eq!(SENSOR_PIPES, [r"\\.\pipe\RigvaneSensor", r"\\.\pipe\VitalPaneSensor"]);
+    }
 
     fn r(status: Status, c: Option<f32>) -> Reading {
         Reading { version: "1.0.0".into(), status, cpu_c: c, detail: String::new(), code: None, ..Default::default() }

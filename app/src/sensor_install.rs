@@ -142,7 +142,7 @@ impl Probe {
         self.at = Some(Instant::now());
         use winreg::enums::HKEY_LOCAL_MACHINE;
         let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
-        self.installed = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Services\RigvaneSensor").is_ok();
+        self.installed = any_service_installed(|name| hklm.open_subkey(format!(r"SYSTEM\CurrentControlSet\Services\{name}")).is_ok());
         let location = hklm
             .open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO")
             .and_then(|k| k.get_value::<String, _>("InstallLocation"))
@@ -154,6 +154,12 @@ impl Probe {
     pub fn invalidate(&mut self) {
         self.at = None;
     }
+}
+
+/// The sensor's service, or the one of the old VitalPane Sensor: Settings then
+/// shows it as an old version to update, and updating removes it.
+pub fn any_service_installed(exists: impl Fn(&str) -> bool) -> bool {
+    ["RigvaneSensor", "VitalPaneSensor"].into_iter().any(exists)
 }
 
 /// Where PawnIOLib.dll should be: in the folder PawnIO registered, else in
@@ -270,6 +276,14 @@ fn run_as_admin(exe: &Path, arg: &str) -> Result<u32, u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_vitalpane_sensor_counts_as_installed() {
+        assert!(any_service_installed(|n| n == "RigvaneSensor"));
+        // so Settings offers to update it, which removes it
+        assert!(any_service_installed(|n| n == "VitalPaneSensor"));
+        assert!(!any_service_installed(|_| false));
+    }
     use rigvane_proto::Status;
 
     #[test]

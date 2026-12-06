@@ -109,9 +109,12 @@ jobs:
           foreach ($f in $files) {
             $m = Get-Content $f -Raw | ConvertFrom-Json
             $m.version = $v
-            $m.architecture.'64bit'.url = "$base/Rigvane.exe"
+            # saved under the manifest's own name: vitalpane.json keeps VitalPane.exe,
+            # which is where 1.6.0's start-with-Windows entry points
+            $name = $m.bin
+            $m.architecture.'64bit'.url = if ($name -eq 'Rigvane.exe') { "$base/Rigvane.exe" } else { "$base/Rigvane.exe#/$name" }
             $m.architecture.'64bit'.hash = $env:HASH
-            $m.architecture.arm64.url = "$base/Rigvane-arm64.exe#/Rigvane.exe"
+            $m.architecture.arm64.url = "$base/Rigvane-arm64.exe#/$name"
             $m.architecture.arm64.hash = $env:ARM64
             ($m | ConvertTo-Json -Depth 10) + "`n" | Set-Content -NoNewline -Encoding utf8NoBOM $f
           }
