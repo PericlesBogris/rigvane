@@ -321,6 +321,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("A speaker next to Rigvane's icon. A click on it opens this mixer in a small panel.", "Динамік поруч зі значком Rigvane. Клацання по ньому відкриває цей мікшер у невеликій панелі."),
     ("Shortcut for a dock", "Ярлик для дока"),
     ("Drag it onto a dock, the desktop or a folder. A click on it opens the mixer.", "Перетягніть його на док, робочий стіл або в папку. Клацання по ньому відкриває мікшер."),
+    ("Rigvane could not open its window. It needs OpenGL 2.0 or DirectX 12; updating the graphics driver usually fixes this.", "Rigvane не вдалося відкрити вікно. Потрібен OpenGL 2.0 або DirectX 12; зазвичай допомагає оновлення драйвера відеокарти."),
     ("Save to desktop", "Зберегти на робочий стіл"),
     ("Rigvane volume", "Гучність Rigvane"),
     ("The shortcut could not be created.", "Не вдалося створити ярлик."),

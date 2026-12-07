@@ -321,6 +321,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("A speaker next to Rigvane's icon. A click on it opens this mixer in a small panel.", "Rigvane simgesinin yanında bir hoparlör. Ona tıklamak bu mikseri küçük bir panelde açar."),
     ("Shortcut for a dock", "Dock için kısayol"),
     ("Drag it onto a dock, the desktop or a folder. A click on it opens the mixer.", "Bir dock'a, masaüstüne veya bir klasöre sürükleyin. Ona tıklamak mikseri açar."),
+    ("Rigvane could not open its window. It needs OpenGL 2.0 or DirectX 12; updating the graphics driver usually fixes this.", "Rigvane penceresini açamadı. OpenGL 2.0 veya DirectX 12 gerekir; ekran kartı sürücüsünü güncellemek genellikle sorunu çözer."),
     ("Save to desktop", "Masaüstüne kaydet"),
     ("Rigvane volume", "Rigvane ses düzeyi"),
     ("The shortcut could not be created.", "Kısayol oluşturulamadı."),

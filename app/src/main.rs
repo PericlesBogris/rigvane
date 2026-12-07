@@ -19,6 +19,7 @@ mod sensor_install;
 mod secret;
 mod speedtest;
 mod settings;
+mod start;
 mod ssl;
 mod sys;
 mod tray_mixer;
@@ -1292,5 +1293,5 @@ fn main() -> eframe::Result {
         persistence_path: demo.map(|_| std::env::temp_dir().join("Rigvane-demo").join("app.ron")),
         ..Default::default()
     };
-    eframe::run_native("Rigvane", options, Box::new(move |cc| Ok(Box::new(App::new(cc, demo, open_mixer)))))
+    start::run(&args, options, move |cc| App::new(cc, demo, open_mixer))
 }

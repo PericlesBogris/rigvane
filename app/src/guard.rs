@@ -178,11 +178,11 @@ mod tests {
         s.stamp();
         assert_eq!(s.saved_by, env!("CARGO_PKG_VERSION"));
     }
-    /// This PC's own file: `VP_FILE=<path to app.ron> cargo test -p rigvane real_file -- --ignored --nocapture`.
+    /// This PC's own file: `RIGVANE_FILE=<path to app.ron> cargo test -p rigvane real_file -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn real_file() {
-        let text = std::fs::read_to_string(std::env::var("VP_FILE").unwrap()).unwrap();
+        let text = std::fs::read_to_string(std::env::var("RIGVANE_FILE").unwrap()).unwrap();
         let s = stored_settings(&text).unwrap().unwrap();
         println!("style {:?}, theme {:?}, {} servers, order_card {:?}", s.style, s.theme, s.monitors.len(), s.order_card);
     }

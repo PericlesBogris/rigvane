@@ -329,12 +329,12 @@ mod tests {
         assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
     }
 
-    /// `VP_DUMP=<file> cargo test -p rigvane dump_texts -- --ignored` writes
+    /// `RIGVANE_DUMP=<file> cargo test -p rigvane dump_texts -- --ignored` writes
     /// every text with its Greek, one JSON object per line, for translators.
     #[test]
     #[ignore]
     fn dump_texts() {
-        let path = std::env::var("VP_DUMP").expect("VP_DUMP");
+        let path = std::env::var("RIGVANE_DUMP").expect("RIGVANE_DUMP");
         let mut lines = Vec::new();
         for (en, el) in source_pairs() {
             lines.push(serde_json::json!({ "en": en, "el": el }).to_string());

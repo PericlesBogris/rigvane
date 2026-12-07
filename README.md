@@ -21,7 +21,7 @@ single native exe.
 
 ## Why Rigvane
 
-- **One file, no installer.** Download `Rigvane.exe` (about 9 MB), run it, done.
+- **One file, no installer.** Download `Rigvane.exe` (about 12 MB), run it, done.
 - **One widget instead of three tools.** What usually takes a Rainmeter skin, a hardware monitor running in the background and an FPS overlay.
 - **Real CPU temperature and power on AMD Ryzen and Intel Core** without keeping LibreHardwareMonitor running in the background.
 - **FPS in your games.** Frame rate and 1% low of the full-screen game in front, with no overlay injected into the game.
@@ -105,6 +105,11 @@ Scoop then keeps it up to date with `scoop update rigvane`.
 
 On a Windows on ARM PC (Snapdragon), take **`Rigvane-arm64.exe`** instead. It is the
 same app built natively; it has no CPU temperature sensor, because the sensor reads x86 CPUs.
+
+Rigvane draws with OpenGL, and with DirectX 12 where OpenGL is too old or missing (a virtual
+machine, a PC without a graphics driver). If the widget opens but looks wrong, start it as
+`Rigvane.exe --directx`. On a PC with no graphics card at all, Windows draws it with the CPU,
+which takes a few percent of it.
 
 Each release lists the file's **SHA-256**. Check it with `Get-FileHash .\Rigvane.exe` in PowerShell.
 

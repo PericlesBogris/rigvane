@@ -321,6 +321,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("A speaker next to Rigvane's icon. A click on it opens this mixer in a small panel.", "Um alto-falante ao lado do ícone do Rigvane. Um clique nele abre este mixer em um pequeno painel."),
     ("Shortcut for a dock", "Atalho para um dock"),
     ("Drag it onto a dock, the desktop or a folder. A click on it opens the mixer.", "Arraste-o para um dock, a área de trabalho ou uma pasta. Um clique nele abre o mixer."),
+    ("Rigvane could not open its window. It needs OpenGL 2.0 or DirectX 12; updating the graphics driver usually fixes this.", "O Rigvane não conseguiu abrir a janela. Ele precisa do OpenGL 2.0 ou do DirectX 12; atualizar o driver de vídeo costuma resolver."),
     ("Save to desktop", "Salvar na área de trabalho"),
     ("Rigvane volume", "Volume do Rigvane"),
     ("The shortcut could not be created.", "Não foi possível criar o atalho."),

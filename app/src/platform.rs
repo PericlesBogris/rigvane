@@ -303,6 +303,46 @@ fn shell_open(file: &str, params: Option<&str>) {
 #[cfg(not(windows))]
 fn shell_open(_file: &str, _params: Option<&str>) {}
 
+/// DirectX draws above the window's own surface, which Windows leaves white
+/// until something paints it, so it showed through the see-through parts.
+/// Black here means clear: let Windows paint every window of the app with it.
+#[cfg(windows)]
+pub fn clear_window_surface(hwnd: isize) {
+    use windows_sys::Win32::Graphics::Gdi::{GetStockObject, InvalidateRect, BLACK_BRUSH};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetClassLongPtrW, GCLP_HBRBACKGROUND};
+    let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+    unsafe {
+        SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, GetStockObject(BLACK_BRUSH) as isize);
+        InvalidateRect(hwnd, std::ptr::null(), 1);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn clear_window_surface(_hwnd: isize) {}
+
+/// Tell the user, in the Windows language, that the app could not open.
+/// `reasons` is what each renderer said, for a bug report.
+#[cfg(windows)]
+pub fn start_error(reasons: &str) {
+    use crate::i18n::{set, t, Lang};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND};
+    set(Lang::from_windows(ui_langid()));
+    let text = format!(
+        "{}\n\n{reasons}",
+        t(
+            "Rigvane could not open its window. It needs OpenGL 2.0 or DirectX 12; updating the graphics driver usually fixes this.",
+            "Το Rigvane δεν μπόρεσε να ανοίξει το παράθυρό του. Χρειάζεται OpenGL 2.0 ή DirectX 12· συνήθως αρκεί μια ενημέρωση του οδηγού της κάρτας γραφικών."
+        )
+    );
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide("Rigvane").as_ptr(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND) };
+}
+
+#[cfg(not(windows))]
+pub fn start_error(reasons: &str) {
+    eprintln!("Rigvane: {reasons}");
+}
+
 /// Task Manager auto-elevates, so it has to go through ShellExecute.
 pub fn open_task_manager() {
     shell_open("taskmgr.exe", None);

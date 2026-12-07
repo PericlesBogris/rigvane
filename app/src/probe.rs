@@ -543,7 +543,7 @@ mod live_tests {
     #[test]
     #[ignore]
     fn live_site() {
-        let target = std::env::var("VP_SITE").unwrap_or_else(|_| "https://github.com".into());
+        let target = std::env::var("RIGVANE_SITE").unwrap_or_else(|_| "https://github.com".into());
         let r = check(&target, &monitor_agent());
         println!("{target}: {r:?}");
         assert!(r.0, "{r:?}");
