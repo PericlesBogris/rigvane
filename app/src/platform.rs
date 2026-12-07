@@ -152,32 +152,6 @@ pub fn local_time(_unix: i64) -> String {
     String::new()
 }
 
-/// If VitalPane or NetPulse (the app's old names) started with Windows, make
-/// Rigvane start instead: write the new entry first, then remove the old ones.
-#[cfg(windows)]
-pub fn migrate_autostart() -> Result<(), String> {
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE};
-    use winreg::RegKey;
-    const OLD: [&str; 2] = ["VitalPane", "NetPulse"];
-    let key = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE | KEY_QUERY_VALUE)
-        .map_err(|e| e.to_string())?;
-    let found: Vec<&str> = OLD.into_iter().filter(|o| key.get_raw_value(o).is_ok()).collect();
-    if found.is_empty() {
-        return Ok(());
-    }
-    set_autostart(true)?;
-    for o in found {
-        key.delete_value(o).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn migrate_autostart() -> Result<(), String> {
-    Ok(())
-}
-
 /// Load Segoe UI from the Windows fonts folder if present.
 pub fn system_font(file: &str) -> Option<Vec<u8>> {
     let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
@@ -340,12 +314,11 @@ pub fn open_url(url: &str) {
     }
 }
 
-/// True for another copy of the app: Rigvane*.exe, or VitalPane*.exe and
-/// NetPulse*.exe (its old names), also saved under other file names. Never
-/// the sensor service (RigvaneSensor.exe, VitalPaneSensor.exe).
+/// True for another copy of the app: Rigvane*.exe, also saved under another
+/// file name (Rigvane-v2.exe). Never the sensor service (RigvaneSensor.exe).
 pub fn is_other_instance(exe_name: &str) -> bool {
     let n = exe_name.to_lowercase();
-    n.ends_with(".exe") && !n.contains("sensor") && ["rigvane", "vitalpane", "netpulse"].iter().any(|p| n.starts_with(p))
+    n.ends_with(".exe") && !n.contains("sensor") && n.starts_with("rigvane")
 }
 
 /// Only one Rigvane may run: end any other copy (see `is_other_instance`).
@@ -387,10 +360,10 @@ mod tests {
     }
     #[test]
     fn other_instances() {
-        for n in ["Rigvane.exe", "rigvane-v1.0.exe", "VitalPane.exe", "VitalPane-v1.5.0.exe", "NetPulse.exe", "NetPulse-v1.5.exe"] {
+        for n in ["Rigvane.exe", "rigvane-v1.0.exe", "Rigvane-arm64.exe"] {
             assert!(is_other_instance(n), "{n}");
         }
-        for n in ["RigvaneSensor.exe", "rigvane-sensor.exe", "VitalPaneSensor.exe", "notepad.exe"] {
+        for n in ["RigvaneSensor.exe", "rigvane-sensor.exe", "notepad.exe"] {
             assert!(!is_other_instance(n), "{n}");
         }
     }

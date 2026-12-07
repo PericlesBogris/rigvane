@@ -41,20 +41,6 @@ const OURS: [&str; 9] = [
     "PawnIO_setup.new",
 ];
 
-/// Files of the sensor from before the app was renamed (VitalPane), in its
-/// own folder (`OLD_INSTALL_DIR`).
-const OLD_OURS: [&str; 9] = [
-    "VitalPaneSensor.exe",
-    AMD_MODULE_FILE,
-    INTEL_MODULE_FILE,
-    "VitalPaneSensor.new",
-    "AMDFamily17.new",
-    "IntelMSR.new",
-    "VitalPaneSensor.old",
-    "PawnIO_setup.exe",
-    "PawnIO_setup.new",
-];
-
 /// True when `bytes` hash to `expected` (hex SHA-256, any case).
 pub fn sha256_matches(bytes: &[u8], expected: &str) -> bool {
     !expected.is_empty() && rigvane_proto::sha256_hex(bytes).eq_ignore_ascii_case(expected.trim())
@@ -78,19 +64,10 @@ pub fn write_replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Delete only our files in `dir`, then `dir` itself if nothing else is left.
 pub fn remove_install_files(dir: &Path) -> std::io::Result<()> {
-    remove_files(dir, &OURS)
-}
-
-/// The same for the folder of the old VitalPane Sensor.
-pub fn remove_old_install_files(dir: &Path) -> std::io::Result<()> {
-    remove_files(dir, &OLD_OURS)
-}
-
-fn remove_files(dir: &Path, ours: &[&str]) -> std::io::Result<()> {
     if !dir.exists() {
         return Ok(());
     }
-    for name in ours {
+    for name in OURS {
         let p = dir.join(name);
         if p.exists() {
             std::fs::remove_file(&p)?;
@@ -126,26 +103,6 @@ mod tests {
             assert!(!d.join(f).exists(), "{f}");
         }
         std::fs::remove_dir_all(&d).unwrap();
-    }
-    #[test]
-    fn the_old_vitalpane_folder_loses_only_its_sensor_files() {
-        let d = std::env::temp_dir().join(format!("rigvane-old-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        for f in ["VitalPaneSensor.exe", "VitalPaneSensor.old", "AMDFamily17.bin", "IntelMSR.bin", "notes.txt"] {
-            std::fs::write(d.join(f), b"x").unwrap();
-        }
-        remove_old_install_files(&d).unwrap();
-        for f in ["VitalPaneSensor.exe", "VitalPaneSensor.old", "AMDFamily17.bin", "IntelMSR.bin"] {
-            assert!(!d.join(f).exists(), "{f}");
-        }
-        assert!(d.join("notes.txt").exists());
-        std::fs::remove_dir_all(&d).unwrap();
-        // emptied of our files, the folder goes too
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("VitalPaneSensor.exe"), b"x").unwrap();
-        remove_old_install_files(&d).unwrap();
-        assert!(!d.exists());
     }
     #[test]
     fn remove_deletes_empty_folder() {

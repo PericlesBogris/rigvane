@@ -28,22 +28,6 @@ pub fn init() {
 #[cfg(not(windows))]
 pub fn init() {}
 
-/// Remove what the app registered under its old name (VitalPane): the
-/// notification name and its icon.
-#[cfg(windows)]
-pub fn forget_old_name() {
-    use winreg::enums::HKEY_CURRENT_USER;
-    let _ = winreg::RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(r"Software\Classes\AppUserModelId\HydraWeb.VitalPane");
-    if let Ok(dir) = std::env::var("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("VitalPane")) {
-        let _ = std::fs::remove_file(dir.join("icon.png"));
-        // only if nothing else is in it
-        let _ = std::fs::remove_dir(&dir);
-    }
-}
-
-#[cfg(not(windows))]
-pub fn forget_old_name() {}
-
 #[cfg(windows)]
 pub fn toast(title: &str, body: &str) {
     let (title, body) = (title.to_string(), body.to_string());

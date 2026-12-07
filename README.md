@@ -106,10 +106,6 @@ Scoop then keeps it up to date with `scoop update rigvane`.
 On a Windows on ARM PC (Snapdragon), take **`Rigvane-arm64.exe`** instead. It is the
 same app built natively; it has no CPU temperature sensor, because the sensor reads x86 CPUs.
 
-**Used VitalPane?** That was this app's name until 2.0.0. It updates itself to
-Rigvane and brings your settings and start-with-Windows along; Scoop installs
-made as `vitalpane` keep updating too.
-
 Each release lists the file's **SHA-256**. Check it with `Get-FileHash .\Rigvane.exe` in PowerShell.
 
 The exe is not code-signed yet, so Windows SmartScreen may say it comes from an
@@ -152,10 +148,6 @@ sc.exe stop RigvaneSensor
 sc.exe delete RigvaneSensor
 Remove-Item "$env:ProgramFiles\Rigvane" -Recurse
 ```
-
-The sensor from before 2.0.0 was called VitalPane Sensor. Rigvane still reads
-it, and **Update sensor** replaces it. To remove it by hand, use `VitalPaneSensor`
-and `$env:ProgramFiles\VitalPane` in the commands above.
 
 Other CPUs and PCs without the sensor: Rigvane reads the CPU temperature from
 LibreHardwareMonitor or OpenHardwareMonitor when one of them is running.

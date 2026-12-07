@@ -17,8 +17,6 @@ use windows_service::{define_windows_service, service_dispatcher};
 use crate::engine::Engine;
 
 pub const SERVICE_NAME: &str = "RigvaneSensor";
-/// The service from before the app was renamed (VitalPane).
-pub const OLD_SERVICE_NAME: &str = "VitalPaneSensor";
 const DISPLAY_NAME: &str = "Rigvane Sensor";
 const DESCRIPTION: &str = "Reads the CPU temperature for Rigvane.";
 const TYPE: ServiceType = ServiceType::OWN_PROCESS;
@@ -93,12 +91,8 @@ pub fn install() -> Result<(), String> {
 
 /// Stop the service if it exists and runs.
 pub fn stop() -> Result<(), String> {
-    stop_named(SERVICE_NAME)
-}
-
-fn stop_named(name: &str) -> Result<(), String> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).map_err(|e| e.to_string())?;
-    let svc = match manager.open_service(name, ServiceAccess::QUERY_STATUS | ServiceAccess::STOP) {
+    let svc = match manager.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS | ServiceAccess::STOP) {
         Ok(s) => s,
         Err(e) if not_found(&e) => return Ok(()),
         Err(e) => return Err(e.to_string()),
@@ -123,20 +117,11 @@ fn stop_named(name: &str) -> Result<(), String> {
 
 /// Stop and remove the service.
 pub fn uninstall() -> Result<(), String> {
-    uninstall_named(SERVICE_NAME)
-}
-
-/// Stop and remove the service from before the app was renamed, if it is there.
-pub fn uninstall_old() -> Result<(), String> {
-    uninstall_named(OLD_SERVICE_NAME)
-}
-
-fn uninstall_named(name: &str) -> Result<(), String> {
     // Delete even when the stop failed or timed out: the service manager then
     // removes the service as soon as it stops, and it never starts again.
-    let stopped = stop_named(name);
+    let stopped = stop();
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).map_err(|e| e.to_string())?;
-    match manager.open_service(name, ServiceAccess::DELETE) {
+    match manager.open_service(SERVICE_NAME, ServiceAccess::DELETE) {
         Ok(s) => s.delete().map_err(|e| e.to_string())?,
         Err(e) if not_found(&e) => {}
         Err(e) => return Err(e.to_string()),

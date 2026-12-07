@@ -50,23 +50,6 @@ fn run(exe: &Path, arg: &str) -> i32 {
     std::process::Command::new(exe).arg(arg).creation_flags(CREATE_NO_WINDOW).status().ok().and_then(|s| s.code()).unwrap_or(1)
 }
 
-/// Remove the sensor of the app's old name (VitalPane Sensor): its service
-/// and its files in Program Files\VitalPane. Best effort: a leftover does no harm.
-fn remove_old_sensor() {
-    if let Err(e) = service::uninstall_old() {
-        eprintln!("Rigvane Sensor: old sensor: {e}");
-        return;
-    }
-    let Some(dir) = rigvane_proto::program_files_dir().map(|p| p.join(rigvane_sensor::OLD_INSTALL_DIR)) else { return };
-    // The old service process may need a moment to exit and release its exe.
-    for _ in 0..10 {
-        if rigvane_sensor::files::remove_old_install_files(&dir).is_ok() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    }
-}
-
 fn self_install(expected: &str, with_pawnio: bool) -> i32 {
     let (Some(dir), Ok(me)) = (install_dir(), std::env::current_exe()) else { return 2 };
     let Ok(bytes) = std::fs::read(&me) else { return 2 };
@@ -102,8 +85,6 @@ fn self_install(expected: &str, with_pawnio: bool) -> i32 {
         return 2;
     }
     let _ = std::fs::remove_file(&backup);
-    // Only now that the new sensor is in place, so a failed install keeps the old one.
-    remove_old_sensor();
     match run(&target, "--install") {
         0 if restart => 9,
         code => code,
@@ -111,7 +92,6 @@ fn self_install(expected: &str, with_pawnio: bool) -> i32 {
 }
 
 fn self_uninstall() -> i32 {
-    remove_old_sensor();
     // Works through the service manager, so also when the exe was deleted by hand.
     if let Err(e) = service::uninstall() {
         eprintln!("Rigvane Sensor: {e}");

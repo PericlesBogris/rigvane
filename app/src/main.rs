@@ -6,7 +6,6 @@ mod gpu;
 mod guard;
 mod history;
 mod i18n;
-mod migrate;
 mod net;
 mod notify;
 mod probe;
@@ -1268,7 +1267,6 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         platform::close_other_instances();
-        migrate::run();
         if let Some(dir) = eframe::storage_dir("Rigvane") {
             guard::protect(&dir);
         }

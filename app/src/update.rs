@@ -61,8 +61,7 @@ pub const ASSET: &str = "Rigvane-arm64.exe";
 /// A package manager that installed this copy and should also update it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Manager {
-    /// With the name Scoop installed it under: "rigvane", or "vitalpane"
-    /// for an install from before the app was renamed.
+    /// With the name of its folder in Scoop.
     Scoop(String),
     Winget,
 }
@@ -212,12 +211,6 @@ mod tests {
         assert_eq!(manager(r"C:\scoopy\Rigvane.exe"), None);
         assert_eq!(Manager::Scoop("rigvane".into()).command(), "scoop update rigvane");
         assert_eq!(Manager::Winget.command(), "winget upgrade PericlesBogris.Rigvane");
-    }
-    #[test]
-    fn scoop_is_told_the_name_it_installed_the_app_under() {
-        // installed as "vitalpane" before the app was renamed
-        assert_eq!(manager(r"C:\Users\x\scoop\apps\vitalpane\current\Rigvane.exe").unwrap().command(), "scoop update vitalpane");
-        assert_eq!(manager(r"D:\Tools\Scoop\Apps\rigvane\1.3.0\Rigvane.exe").unwrap().command(), "scoop update rigvane");
     }
     #[test]
     fn pick_asset_exact_name() {

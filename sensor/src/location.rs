@@ -5,8 +5,6 @@ use std::path::{Component, Path};
 
 /// Install folder name under Program Files.
 pub const INSTALL_DIR: &str = "Rigvane";
-/// The folder of the sensor from before the app was renamed.
-pub const OLD_INSTALL_DIR: &str = "VitalPane";
 
 /// True when `exe` sits directly in `<program_files>\Rigvane`, with no `..`.
 pub fn is_trusted_location(exe: &Path, program_files: &Path) -> bool {
