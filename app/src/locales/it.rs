@@ -145,7 +145,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Notify when it goes down or comes back", "Avvisa quando va offline o torna online"),
     ("Now", "Ora"),
     ("Old version", "Versione obsoleta"),
-    ("On hover", "Al passaggio del mouse"),
     ("On your phone", "Sul tuo telefono"),
     ("One line, unobtrusive", "Una riga, discreto"),
     ("Only the tray icon remains.", "Resta solo l'icona nell'area di notifica."),

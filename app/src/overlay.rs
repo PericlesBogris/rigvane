@@ -398,10 +398,6 @@ pub fn taskmgr_rect(rect: Rect, s: &Settings) -> Option<Rect> {
             pos2(rect.right() - CARD_PAD * k - 8.0 * k, rect.top() + CARD_PAD * k + 6.0 * k),
             vec2(18.0, 18.0) * k,
         )),
-        (TaskMgrButton::Hover, Style::Compact) => Some(Rect::from_center_size(
-            pos2(rect.right() - 13.0 * k, rect.top() + 13.0 * k),
-            size,
-        )),
         _ => Some(Rect::from_center_size(pos2(rect.right() - 14.0 * k, rect.center().y), size)),
     }
 }
@@ -1658,5 +1654,47 @@ mod tests {
         assert!(popup_size(&one, Hover::Disk, &sys).y > popup_size(&one, Hover::Disk, &SysSnap::default()).y);
         let big = Settings { scale: 2.0, ..one.clone() };
         assert_eq!(popup_size(&big, Hover::Ram, &sys), popup_size(&one, Hover::Ram, &sys) * 2.0);
+    }
+
+    /// Where the widget writes text, drawn for real.
+    fn text_rects(s: &Settings, d: &Data) -> (Rect, Vec<(String, Rect)>) {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        crate::install_fonts(&ctx);
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), size(s, d));
+        let input = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+        let mut frame = ctx.run_ui(input, |ui| draw(ui.painter(), rect, s, d));
+        frame.textures_delta.clear();
+        let mut out = Vec::new();
+        frame.shapes.iter().for_each(|c| collect(&c.shape, &mut out));
+        (rect, out)
+    }
+
+    /// The button used to appear on hover, on top of the network's name or a value.
+    #[test]
+    fn the_task_manager_button_covers_no_text() {
+        let mut net = NetMonitor::new();
+        (net.down, net.up, net.active_label) = (36.6e6, 419e3, "Ethernet".into());
+        let (sys, ping) = (sys_with_everything(), PingState::default());
+        let d = Data { net: &net, sys: &sys, ping: &ping, mons: &[], audio: None };
+        for style in [Style::Minimal, Style::Compact, Style::Card, Style::Strip] {
+            for scale in [0.8, 1.0, 1.5] {
+                // as saved by 2.1.1, which had it on hover unless changed
+                let saved: Settings = ron::from_str("(taskmgr_button:Hover)").unwrap();
+                let s = Settings { style, scale, show_totals: true, ..saved };
+                let (rect, texts) = text_rects(&s, &d);
+                let button = taskmgr_rect(rect, &s).expect("the button shows");
+                assert!(rect.contains_rect(button) && texts.len() > 5);
+                for (text, r) in texts {
+                    assert!(!r.intersects(button), "{style:?} at {scale}: the button covers {text:?}");
+                }
+            }
+        }
     }
 }

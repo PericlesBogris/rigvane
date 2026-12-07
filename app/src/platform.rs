@@ -170,12 +170,11 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
 /// all the usual "not an app window" markers:
 /// * WS_EX_TOOLWINDOW, and no WS_EX_APPWINDOW
 /// * owned by a hidden helper window (owned windows are skipped by docks)
-/// * the borderless widget gets an empty title
 /// (winit's skip_taskbar only removes the Windows taskbar button.)
-/// The window titled `keep` (the mixer panel) gets the markers without being
-/// hidden and shown again: that would take its focus, which closes it.
+/// No window is hidden and shown again for it: that could take its focus, which
+/// closes the mixer panel.
 #[cfg(windows)]
-pub fn hide_from_docks(keep: Option<&str>) {
+pub fn hide_from_docks() {
     use std::sync::OnceLock;
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
@@ -202,15 +201,9 @@ pub fn hide_from_docks(keep: Option<&str>) {
         ) as usize
     });
 
-    struct Pass {
-        owner: HWND,
-        keep: Option<Vec<u16>>,
-    }
-
-    unsafe extern "system" fn cb(hwnd: HWND, pass: LPARAM) -> BOOL {
+    unsafe extern "system" fn cb(hwnd: HWND, owner: LPARAM) -> BOOL {
         unsafe {
-            let pass = &*(pass as *const Pass);
-            let owner = pass.owner;
+            let owner = owner as HWND;
             if hwnd == owner {
                 return 1;
             }
@@ -228,32 +221,12 @@ pub fn hide_from_docks(keep: Option<&str>) {
                 return 1;
             }
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let want_ex = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
             let needs_owner = !owner.is_null() && GetWindow(hwnd, GW_OWNER).is_null();
-            let kept = pass.keep.as_ref().is_some_and(|keep| {
-                let mut title = [0u16; 128];
-                let n = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
-                n > 0 && title[..n as usize] == keep[..]
-            });
-            let borderless = style & WS_CAPTION as isize == 0 && !kept;
-            let has_title = GetWindowTextLengthW(hwnd) > 0;
-
-            if want_ex != ex || needs_owner || (borderless && has_title) {
-                let was_fg = GetForegroundWindow() == hwnd;
-                // Docks and the shell re-read these only when a window is shown again.
-                // Only the borderless widget gets the hide/show cycle; doing it to the
-                // settings window can make it close or lose focus.
-                if borderless {
-                    ShowWindow(hwnd, SW_HIDE);
-                }
+            if want_ex != ex || needs_owner {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want_ex);
                 if needs_owner {
                     SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner as isize);
-                }
-                if borderless && has_title {
-                    let empty: [u16; 1] = [0];
-                    SetWindowTextW(hwnd, empty.as_ptr());
                 }
                 SetWindowPos(
                     hwnd,
@@ -264,21 +237,17 @@ pub fn hide_from_docks(keep: Option<&str>) {
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
                 );
-                if borderless {
-                    ShowWindow(hwnd, if was_fg { SW_SHOW } else { SW_SHOWNOACTIVATE });
-                }
             }
         }
         1
     }
-    let pass = Pass { owner: owner as HWND, keep: keep.map(|k| k.encode_utf16().collect()) };
     unsafe {
-        EnumWindows(Some(cb), &pass as *const Pass as LPARAM);
+        EnumWindows(Some(cb), owner as LPARAM);
     }
 }
 
 #[cfg(not(windows))]
-pub fn hide_from_docks(_keep: Option<&str>) {}
+pub fn hide_from_docks() {}
 
 #[cfg(windows)]
 fn shell_open(file: &str, params: Option<&str>) {
@@ -302,6 +271,108 @@ fn shell_open(file: &str, params: Option<&str>) {
 
 #[cfg(not(windows))]
 fn shell_open(_file: &str, _params: Option<&str>) {}
+
+/// winit writes all the styles of a window again whenever one changes, also
+/// when it shows the window for the first frame: correct them every time.
+#[cfg(windows)]
+unsafe extern "system" fn stay_layered(hwnd: windows_sys::Win32::Foundation::HWND, msg: u32, w: usize, l: isize, _id: usize, _data: usize) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let result = windows_sys::Win32::UI::Shell::DefSubclassProc(hwnd, msg, w, l);
+        if msg == WM_STYLECHANGING && w as i32 == GWL_EXSTYLE {
+            (*(l as *mut STYLESTRUCT)).styleNew |= WS_EX_LAYERED;
+        }
+        result
+    }
+}
+
+/// NVIDIA's "Vulkan/OpenGL present method" can be set to show OpenGL through a
+/// DXGI swapchain, which is solid: no see-through background, black corners.
+/// For a layered window the driver keeps the transparency. It decides at the
+/// first visible frame, so call this before it.
+#[cfg(windows)]
+pub fn keep_see_through(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, GWL_EXSTYLE, LWA_ALPHA};
+    let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+    unsafe {
+        windows_sys::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(stay_layered), 1, 0);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+    }
+}
+
+/// No title bar, and the whole window is the app's. winit gives every window the
+/// styles of one with a title bar, again whenever one of them changes.
+#[cfg(windows)]
+unsafe extern "system" fn no_frame(hwnd: windows_sys::Win32::Foundation::HWND, msg: u32, w: usize, l: isize, _id: usize, _data: usize) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    // winit leaves a line at the top, for the shadow
+    if msg == WM_NCCALCSIZE && w != 0 {
+        return 0;
+    }
+    // Windows paints a title bar when the window gets or loses the focus, even
+    // without the styles of one; -1 tells it not to.
+    let l = if msg == WM_NCACTIVATE { -1 } else { l };
+    unsafe {
+        let result = windows_sys::Win32::UI::Shell::DefSubclassProc(hwnd, msg, w, l);
+        if msg == WM_STYLECHANGING && w as i32 == GWL_STYLE {
+            (*(l as *mut STYLESTRUCT)).styleNew &= !(WS_CAPTION | WS_SYSMENU);
+        }
+        result
+    }
+}
+
+/// Windows draws a frame behind a borderless window that has the styles of a
+/// title bar: an outline with corners of its own, a shadow and a close button.
+/// They show around the rounded corners and through the background.
+#[cfg(windows)]
+pub fn remove_frame(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+    unsafe {
+        windows_sys::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(no_frame), 2, 0);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE));
+        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn remove_frame(_hwnd: isize) {}
+
+/// This thread's window with that title.
+#[cfg(windows)]
+pub fn own_window(title: &str) -> Option<isize> {
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW};
+    struct Find {
+        title: Vec<u16>,
+        found: Option<isize>,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, find: LPARAM) -> BOOL {
+        unsafe {
+            let find = &mut *(find as *mut Find);
+            let mut title = [0u16; 128];
+            let n = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+            if n > 0 && title[..n as usize] == find.title[..] {
+                find.found = Some(hwnd as isize);
+            }
+            find.found.is_none() as BOOL
+        }
+    }
+    let mut find = Find { title: title.encode_utf16().collect(), found: None };
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(cb), &raw mut find as LPARAM) };
+    find.found
+}
+
+#[cfg(not(windows))]
+pub fn own_window(_title: &str) -> Option<isize> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn keep_see_through(_hwnd: isize) {}
 
 /// DirectX draws above the window's own surface, which Windows leaves white
 /// until something paints it, so it showed through the see-through parts.
@@ -386,6 +457,63 @@ pub fn close_other_instances() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    fn hidden_window() -> windows_sys::Win32::Foundation::HWND {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let none = std::ptr::null_mut();
+        let hwnd = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), std::ptr::null(), WS_CAPTION | WS_SYSMENU, 0, 0, 10, 10, none, none, none, std::ptr::null()) };
+        assert!(!hwnd.is_null());
+        hwnd
+    }
+    /// Windows' frame has its own corners, a shadow and a close button, which all
+    /// show around and through the rounded widget.
+    #[cfg(windows)]
+    #[test]
+    fn windows_draws_no_frame_around_the_widget() {
+        use windows_sys::Win32::Foundation::{POINT, RECT};
+        use windows_sys::Win32::Graphics::{Dwm::*, Gdi::ClientToScreen};
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let look = |hwnd| unsafe {
+            let (mut window, mut client, mut origin, mut drawn) = (RECT::default(), RECT::default(), POINT::default(), 1i32);
+            GetWindowRect(hwnd, &mut window);
+            GetClientRect(hwnd, &mut client);
+            ClientToScreen(hwnd, &mut origin);
+            assert_eq!(DwmGetWindowAttribute(hwnd, DWMWA_NCRENDERING_ENABLED as u32, (&raw mut drawn).cast(), 4), 0);
+            let fills = (origin.x, origin.y, client.right, client.bottom) == (window.left, window.top, window.right - window.left, window.bottom - window.top);
+            (fills, drawn != 0)
+        };
+        unsafe {
+            let hwnd = hidden_window();
+            let before = look(hwnd);
+            remove_frame(hwnd as isize);
+            let after = look(hwnd);
+            // as winit does whenever one of its styles changes; a new size asks for the frame's again
+            SetWindowLongW(hwnd, GWL_STYLE, (WS_CAPTION | WS_SYSMENU) as i32);
+            SetWindowPos(hwnd, std::ptr::null_mut(), 5, 5, 300, 200, SWP_NOZORDER | SWP_NOACTIVATE);
+            let resized = look(hwnd);
+            DestroyWindow(hwnd);
+            assert_eq!((before, after, resized), ((false, true), (true, false), (true, false)));
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn the_widget_stays_a_layered_window_at_full_strength() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        unsafe {
+            let hwnd = hidden_window();
+            keep_see_through(hwnd as isize);
+            // as winit does when it shows the window, just before the first frame
+            SetWindowLongW(hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW as i32);
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let (mut key, mut alpha, mut flags) = (0, 0, 0);
+            let set = GetLayeredWindowAttributes(hwnd, &mut key, &mut alpha, &mut flags);
+            DestroyWindow(hwnd);
+            // without a strength Windows would not show it at all
+            assert_eq!(ex & (WS_EX_LAYERED | WS_EX_TOOLWINDOW), WS_EX_LAYERED | WS_EX_TOOLWINDOW);
+            assert_eq!((set != 0, alpha, flags), (true, 255, LWA_ALPHA));
+        }
+    }
     #[test]
     fn a_window_counts_as_full_screen_when_it_covers_its_monitor() {
         let mon = [0, 0, 2560, 1440];

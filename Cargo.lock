@@ -2866,7 +2866,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rigvane"
-version = "2.1.1"
+version = "2.1.2"
 dependencies = [
  "eframe",
  "egui",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "rigvane-proto"
-version = "2.1.1"
+version = "2.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -2902,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "rigvane-sensor"
-version = "2.1.1"
+version = "2.1.2"
 dependencies = [
  "rigvane-proto",
  "windows-service",

@@ -64,6 +64,8 @@ struct App {
     procs_wanted: Arc<std::sync::atomic::AtomicBool>,
     /// The popup opened last; its window is kept between uses.
     popup: Option<overlay::Hover>,
+    /// Windows' frame is off the popup's window.
+    popup_bare: bool,
     /// Demo mode: a popup kept open without the pointer.
     demo_hover: Option<overlay::Hover>,
     /// Running as `--demo`: sample numbers fill what the sensor does not send.
@@ -138,6 +140,9 @@ struct App {
     gpu_alarm: notify::Alarm,
     ping_alarm: notify::Alarm,
 }
+
+/// Title of the window with the details; it is also found by it.
+const POPUP_TITLE: &str = "Rigvane · details";
 
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
@@ -312,6 +317,7 @@ impl App {
             ping_alarm: notify::Alarm::default(),
             procs_wanted,
             popup: None,
+            popup_bare: false,
             demo_hover: demo.and_then(|d| d.hover),
             demo: demo.is_some(),
             sys,
@@ -903,7 +909,7 @@ impl eframe::App for App {
         self.poll_tray(ctx);
         if self.last_dock_check.elapsed() >= Duration::from_millis(300) {
             self.last_dock_check = Instant::now();
-            platform::hide_from_docks(self.panel.is_some().then(panel_title));
+            platform::hide_from_docks();
             if let Some(until) = self.promote_until {
                 let tips: Vec<&str> = i18n::Lang::ALL.iter().map(|l| i18n::pick(*l, "Volume mixer", "Μίκτης έντασης")).collect();
                 let found = std::env::current_exe().is_ok_and(|exe| tray_mixer::promote_speaker(&exe, &tips));
@@ -1014,7 +1020,7 @@ impl eframe::App for App {
             ctx.show_viewport_immediate(
                 ViewportId::from_hash_of("rigvane-popup"),
                 ViewportBuilder::default()
-                    .with_title("Rigvane · details")
+                    .with_title(POPUP_TITLE)
                     .with_decorations(false)
                     .with_transparent(true)
                     .with_resizable(false)
@@ -1026,6 +1032,13 @@ impl eframe::App for App {
                     .with_inner_size(size)
                     .with_position(pos),
                 |ui, _class| {
+                    // the first time, before it shows
+                    if !self.popup_bare {
+                        if let Some(hwnd) = platform::own_window(POPUP_TITLE) {
+                            platform::remove_frame(hwnd);
+                            self.popup_bare = true;
+                        }
+                    }
                     if let Some((s, snap, mons)) = &shown {
                         overlay::draw_popup(ui.painter(), ui.max_rect(), s, kind, snap, mons);
                     }
@@ -1075,11 +1088,8 @@ impl eframe::App for App {
         // Task Manager button (registered after the overlay so it wins the click)
         if let Some(br) = overlay::taskmgr_rect(rect, &self.s) {
             let b = ui.interact(br, ui.scope_id().with("taskmgr"), Sense::click());
-            let show = self.s.taskmgr_button == settings::TaskMgrButton::Always || resp.hovered() || b.hovered();
-            if show {
-                overlay::draw_taskmgr_button(ui.painter(), br, &self.s, b.hovered());
-            }
-            if show && b.clicked() {
+            overlay::draw_taskmgr_button(ui.painter(), br, &self.s, b.hovered());
+            if b.clicked() {
                 platform::open_task_manager();
             }
             if b.hovered() {

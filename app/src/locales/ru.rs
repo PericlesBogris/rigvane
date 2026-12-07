@@ -145,7 +145,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Notify when it goes down or comes back", "Уведомлять при недоступности и восстановлении"),
     ("Now", "Сейчас"),
     ("Old version", "Старая версия"),
-    ("On hover", "При наведении"),
     ("On your phone", "На телефоне"),
     ("One line, unobtrusive", "Одна строка, ненавязчиво"),
     ("Only the tray icon remains.", "Остаётся только значок в трее."),

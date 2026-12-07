@@ -145,7 +145,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Notify when it goes down or comes back", "Çöktüğünde veya düzeldiğinde bildir"),
     ("Now", "Şimdi"),
     ("Old version", "Eski sürüm"),
-    ("On hover", "Üzerine gelince"),
     ("On your phone", "Telefonunuzda"),
     ("One line, unobtrusive", "Tek satır, gösterişsiz"),
     ("Only the tray icon remains.", "Yalnızca bildirim alanı simgesi kalır."),

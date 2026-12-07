@@ -1756,7 +1756,7 @@ fn page_shortcuts(ui: &mut Ui, s: &mut Settings, live: &Live) {
         segmented(
             ui,
             &mut s.taskmgr_button,
-            &[(TaskMgrButton::Off, t("Hidden", "Κρυφό")), (TaskMgrButton::Hover, t("On hover", "Στο hover")), (TaskMgrButton::Always, t("Always", "Πάντα"))],
+            &[(TaskMgrButton::Off, t("Hidden", "Κρυφό")), (TaskMgrButton::Always, t("Always", "Πάντα"))],
         );
     });
 

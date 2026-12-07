@@ -218,8 +218,8 @@ pub enum Iface {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TaskMgrButton {
     Off,
+    /// Also what a file from before 2.1.2 with `Hover` becomes.
     #[default]
-    Hover,
     Always,
 }
 
@@ -448,7 +448,7 @@ impl Default for Settings {
             speed_tests: Vec::new(),
             saved_by: String::new(),
             check_updates: true,
-            taskmgr_button: TaskMgrButton::Hover,
+            taskmgr_button: TaskMgrButton::Always,
         }
     }
 }
@@ -537,11 +537,18 @@ mod tests {
         )
         .unwrap();
         // unknown choices fall back to the default of that one setting
-        assert_eq!((s.language, s.style, s.anchor, s.taskmgr_button), (Lang::En, Style::Card, Anchor::BottomRight, TaskMgrButton::Hover));
+        assert_eq!((s.language, s.style, s.anchor, s.taskmgr_button), (Lang::En, Style::Card, Anchor::BottomRight, TaskMgrButton::Always));
         assert_eq!((s.order.as_slice(), s.order_card.len()), (&[Metric::Ram, Metric::Net][..], 0));
         // everything this version does know is kept
         assert_eq!((s.theme, s.units, s.iface, s.opacity, s.autostart), (Theme::Neon, Units::Bits, Iface::Named("Ethernet".into()), 0.5, true));
         assert_eq!(s.monitors.len(), 1);
+    }
+    #[test]
+    fn the_task_manager_button_always_shows_unless_turned_off() {
+        assert_eq!(Settings::default().taskmgr_button, TaskMgrButton::Always);
+        let load = |v: &str| ron::from_str::<Settings>(&format!("(taskmgr_button:{v})")).unwrap().taskmgr_button;
+        // up to 2.1.1 it could show on hover only, on top of the text
+        assert_eq!((load("Hover"), load("Always"), load("Off")), (TaskMgrButton::Always, TaskMgrButton::Always, TaskMgrButton::Off));
     }
     #[test]
     fn the_volume_icon_in_the_tray_is_off_until_turned_on() {

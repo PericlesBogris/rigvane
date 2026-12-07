@@ -73,9 +73,11 @@ pub fn run<A: eframe::App + 'static>(args: &[String], mut options: NativeOptions
             "Rigvane",
             options,
             Box::new(move |cc| {
-                if renderer == Renderer::Wgpu {
-                    if let Ok(RawWindowHandle::Win32(w)) = cc.window_handle().map(|h| h.as_raw()) {
-                        crate::platform::clear_window_surface(w.hwnd.get());
+                if let Ok(RawWindowHandle::Win32(w)) = cc.window_handle().map(|h| h.as_raw()) {
+                    crate::platform::remove_frame(w.hwnd.get());
+                    match renderer {
+                        Renderer::Glow => crate::platform::keep_see_through(w.hwnd.get()),
+                        Renderer::Wgpu => crate::platform::clear_window_surface(w.hwnd.get()),
                     }
                 }
                 let app = create(cc);
