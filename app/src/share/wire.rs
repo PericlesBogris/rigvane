@@ -44,8 +44,12 @@ pub enum Msg {
     /// A full-screen program is in front here: send files slower.
     Slow(bool),
     Forget,
+    /// Both ways right after pairing. `tag` comes from the PC that typed the code.
+    Meet { name: String, port: u16, tag: String },
     /// Text or a picture, its contents in `ClipData`.
     Clip { kind: ClipKind, size: u64, private: bool },
+    /// The text or picture is on the clipboard, or could not be put there.
+    ClipOk(bool),
     /// A transfer of files. New: its entries follow, then `OfferEnd`.
     Offer { id: String, files: u32, bytes: u64 },
     Entry { path: Vec<String>, dir: bool, size: u64, mtime: i64 },
@@ -66,6 +70,8 @@ pub enum Msg {
     /// Everything has arrived.
     Done { id: String },
     Cancel { id: String },
+    /// The sender cannot go on now; it may later.
+    Pause { id: String },
     #[serde(skip)]
     ClipData(Vec<u8>),
     #[serde(skip)]
@@ -114,7 +120,10 @@ mod tests {
             Msg::Ping,
             Msg::Slow(true),
             Msg::Forget,
+            Msg::Meet { name: "a".into(), port: 47820, tag: "00".into() },
             Msg::Clip { kind: ClipKind::Picture, size: 5, private: true },
+            Msg::ClipOk(true),
+            Msg::Pause { id: id() },
             Msg::Offer { id: id(), files: 2, bytes: u64::MAX },
             Msg::Entry { path: vec!["φ".into(), "a \"b\".txt".into()], dir: false, size: 7, mtime: -5 },
             Msg::OfferEnd,

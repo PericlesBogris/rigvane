@@ -216,6 +216,7 @@ impl Run {
         self.phase = if self.job.offered { Phase::Again } else { Phase::Offer(0) };
     }
 
+    #[cfg(test)]
     pub fn disconnected(&mut self) {
         self.open = None;
         self.phase = Phase::Idle;

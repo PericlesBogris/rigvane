@@ -21,6 +21,10 @@ pub const PROOF: Duration = Duration::from_secs(5);
 /// How long the other PC may say nothing before the connection counts as lost.
 pub const SILENCE: Duration = Duration::from_secs(30);
 
+/// How long a message may take to go out. Longer than `SILENCE`, as the other
+/// PC's disk may be busy while the PC is well.
+const STUCK: Duration = Duration::from_secs(120);
+
 const MAGIC: [u8; 4] = *b"RGVN";
 /// Sent first by the PC that connects: what it is, and what for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +122,7 @@ fn stretch(_code: &str, _salt: &[u8]) -> Option<[u8; 32]> {
 
 // ------------------------------------------------------------------ handshakes
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PairError {
     WrongCode,
     /// The other PC shows no code (any more).
@@ -348,7 +352,7 @@ impl Channel {
     fn new(stream: TcpStream, hs: snow::HandshakeState) -> io::Result<Channel> {
         let noise = Arc::new(hs.into_stateless_transport_mode().map_err(bad)?);
         stream.set_nodelay(true)?;
-        stream.set_write_timeout(Some(SILENCE))?;
+        stream.set_write_timeout(Some(STUCK))?;
         let rx = Receiver { stream: stream.try_clone()?, noise: noise.clone(), count: 0, buf: Vec::new(), plain: vec![0; wire::MAX_PLAIN] };
         Ok(Channel { tx: Sender { stream, noise, count: 0, buf: vec![0; 2 + 65_535] }, rx })
     }

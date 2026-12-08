@@ -5,6 +5,7 @@
 //! - `find`: finding the other PC on the network
 //! - `incoming`, `outgoing`: the two ends of a transfer of files
 //! - `names`: file names that come from the other PC
+//! - `node`: the link between the two PCs, and everything that goes over it
 //! - `wire`: the messages between the two
 
 mod crypto;
@@ -12,5 +13,6 @@ mod disk;
 mod find;
 mod incoming;
 mod names;
+mod node;
 mod outgoing;
 mod wire;

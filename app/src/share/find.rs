@@ -226,6 +226,7 @@ pub fn ask_peer(ways: &[Way], port: u16, t: &PeerTag, wait: Duration) -> Option<
 
 /// Answers the questions of others, until dropped.
 pub struct Answerer {
+    at: SocketAddr,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -233,7 +234,11 @@ pub struct Answerer {
 impl Answerer {
     pub fn start(at: Ipv4Addr, port: u16, state: Arc<Mutex<AnswerState>>) -> io::Result<Answerer> {
         let sock = UdpSocket::bind((at, port))?;
-        sock.set_read_timeout(Some(Duration::from_millis(250)))?;
+        sock.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mut at = sock.local_addr()?;
+        if at.ip().is_unspecified() {
+            at.set_ip(Ipv4Addr::LOCALHOST.into());
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let thread = std::thread::Builder::new().name("share-answer".into()).spawn(move || {
@@ -252,13 +257,15 @@ impl Answerer {
                 }
             }
         })?;
-        Ok(Answerer { stop, thread: Some(thread) })
+        Ok(Answerer { at, stop, thread: Some(thread) })
     }
 }
 
 impl Drop for Answerer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        // wake it up
+        let _ = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|s| s.send_to(&[0], self.at));
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }

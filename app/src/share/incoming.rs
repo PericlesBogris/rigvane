@@ -5,7 +5,6 @@
 //! what will arrive, written once, and `in-<id>.log`, a line for each file that
 //! began or ended. After a restart these two say where to go on.
 
-use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -21,7 +20,7 @@ use super::{crypto, disk, names};
 /// The most text in the names of one transfer.
 const MOST_NAMES: usize = 256 << 20;
 /// Unfinished transfers are forgotten after this.
-const KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
+pub const KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Entry {
@@ -117,6 +116,8 @@ pub struct Progress {
     pub done: u64,
     pub bytes: u64,
     pub checking: bool,
+    /// False when the other PC has not gone on since a break.
+    pub active: bool,
 }
 
 pub struct Intake {
@@ -154,7 +155,7 @@ impl Intake {
     pub fn progress(&self) -> Option<Progress> {
         let c = self.current.as_ref().filter(|c| !c.over)?;
         let (first, more) = c.label();
-        Some(Progress { id: c.rec.id.clone(), first, more, done: c.before.saturating_add(c.part.as_ref().map_or(0, |p| p.pos.max(c.check))), bytes: c.bytes, checking: c.check > 0 })
+        Some(Progress { id: c.rec.id.clone(), first, more, done: c.before.saturating_add(c.part.as_ref().map_or(0, |p| p.pos.max(c.check))), bytes: c.bytes, checking: c.check > 0, active: c.expect != Expect::Nothing })
     }
 
     /// One message about files; gives the answers to it.
@@ -200,6 +201,12 @@ impl Intake {
                 let mut m = self.with(|c| c.end(index as usize, &sha256));
                 m.extend(self.finish());
                 m
+            }
+            Msg::Pause { id } => {
+                if self.current.as_ref().is_some_and(|c| c.rec.id == id) {
+                    self.disconnected();
+                }
+                vec![]
             }
             Msg::Cancel { id } => {
                 self.cancel(&id);
