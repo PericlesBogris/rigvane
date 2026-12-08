@@ -106,14 +106,26 @@ impl Lang {
     }
 }
 
+#[cfg(not(test))]
 static CURRENT: AtomicU8 = AtomicU8::new(0);
+// each test has its own language: they run at the same time
+#[cfg(test)]
+thread_local!(static CURRENT: AtomicU8 = const { AtomicU8::new(0) });
 
 pub fn set(lang: Lang) {
-    CURRENT.store(lang as u8, Ordering::Relaxed);
+    let to = |c: &AtomicU8| c.store(lang as u8, Ordering::Relaxed);
+    #[cfg(not(test))]
+    to(&CURRENT);
+    #[cfg(test)]
+    CURRENT.with(to);
 }
 
 pub fn lang() -> Lang {
-    let n = CURRENT.load(Ordering::Relaxed);
+    let of = |c: &AtomicU8| c.load(Ordering::Relaxed);
+    #[cfg(not(test))]
+    let n = of(&CURRENT);
+    #[cfg(test)]
+    let n = CURRENT.with(of);
     Lang::ALL.into_iter().find(|l| *l as u8 == n).unwrap_or_default()
 }
 

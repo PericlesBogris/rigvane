@@ -13,7 +13,7 @@ single native exe.
 [![License: MIT](https://img.shields.io/github/license/PericlesBogris/rigvane)](LICENSE)
 [![Build](https://img.shields.io/github/actions/workflow/status/PericlesBogris/rigvane/release.yml?label=build)](https://github.com/PericlesBogris/rigvane/actions)
 
-[**Download Rigvane.exe**](https://github.com/PericlesBogris/rigvane/releases/latest) · [Features](#features) · [CPU temperature](#cpu-temperature) · [Build](#build-from-source)
+[**Download Rigvane.exe**](https://github.com/PericlesBogris/rigvane/releases/latest) · [Features](#features) · [Send to PC](#send-to-pc) · [CPU temperature](#cpu-temperature) · [Build](#build-from-source)
 
 </div>
 
@@ -28,10 +28,11 @@ single native exe.
 - **See who is using your connection.** Hover over the network speed for the programs downloading and uploading the most.
 - **Speed test built in**, with your earlier results kept.
 - **Volume for each program.** A volume mixer in the settings and, if you want it, on the widget: turn the mouse wheel over a program to change its volume.
+- **Copy here, paste on your other PC.** Text, pictures and files of any size, with one shortcut, straight over your own network. [How it works](#send-to-pc).
 - **Server monitoring built in.** Watch your sites over HTTP, TCP or ping and get a Windows notification when one goes down.
 - **Stays out of the way.** Transparent, optionally click-through, always on top, lives in the tray.
 - **Native and light.** Rust and egui. No Electron, no browser engine.
-- **Private.** No account and no telemetry. It connects only to what you set up (your servers, the ping host, your notifications), to GitHub for updates (and for the PawnIO driver if you install the sensor), and to Cloudflare when you run a speed test.
+- **Private.** No account and no telemetry. It connects only to what you set up (your servers, the ping host, your notifications), to GitHub for updates (and for the PawnIO driver if you install the sensor), and to Cloudflare when you run a speed test. It accepts connections only if you turn on [Send to PC](#send-to-pc), which is off at first.
 - **Open source**, MIT licensed, built and released by GitHub Actions from this repository.
 
 <p align="center">
@@ -73,6 +74,7 @@ single native exe.
 | **Games** | Frames per second and the 1% low of the full-screen game in front, counted from Windows' own event log (nothing is injected into the game, so anti-cheat has nothing to see). Shown in borderless and windowed games: exclusive full screen hides every window on top |
 | **Who is using it** | Hover over CPU, RAM or GPU to see the five busiest programs, over the network speed for the programs using the network most, over a drive for free space and speed |
 | **Volume mixer** | Volume and mute for each program playing sound and for the output device, with a level meter. In the settings (also from the tray menu) and, optionally, on the widget: the mouse wheel on a row changes its volume, a click on the speaker mutes it. An optional speaker icon in the tray (put on the taskbar, not among the hidden icons) opens it as a small panel next to the clock, and a "Rigvane volume" shortcut opens the same panel from a dock, the desktop or a folder. Uses Windows' own audio sessions |
+| **Send to PC** | Copy text, a picture or files, press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd>, and paste on your other PC that runs Rigvane on the same network. Whole folders and files of any size, encrypted, and an interrupted transfer goes on where it stopped |
 | **Speed test** | Download, upload and ping against Cloudflare's speed test servers, run when you ask, with your earlier results kept |
 | **Temperatures and power** | CPU temperature and power in watts on AMD Ryzen and Intel Core through the optional Rigvane Sensor; GPU temperature and power on NVIDIA cards |
 | **History** | Graphs of network, CPU, GPU, RAM, temperatures, CPU power, ping and game frame rate over the last 5 minutes to 24 hours |
@@ -88,6 +90,7 @@ single native exe.
 
 Right-click or double-click the widget to open the settings.
 Shortcuts: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> shows or hides the widget, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd> opens the settings.
+With Send to PC on, <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> (you can change it) sends what you copied.
 
 ## Download
 
@@ -116,6 +119,25 @@ Each release lists the file's **SHA-256**. Check it with `Get-FileHash .\Rigvane
 The exe is not code-signed yet, so Windows SmartScreen may say it comes from an
 unknown publisher. Choose **More info → Run anyway** if you trust this
 repository, or [build it yourself](#build-from-source).
+
+## Send to PC
+
+For two PCs on the same network, for example a desktop and a laptop.
+
+1. On both: **Settings → Send to PC**, turn it on. When Windows Firewall asks, allow Rigvane on private networks.
+2. On one, **Show a code**. On the other, **Enter a code**, pick the PC and type it. You do this once.
+3. Copy something, press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd>, and paste on the other PC.
+
+- <kbd>Ctrl</kbd>+<kbd>C</kbd> works as always. Nothing leaves your PC without the shortcut.
+- Files and folders arrive in `Downloads\Rigvane` (you can change it) and are ready to paste. A name that is already there gets a number; nothing is overwritten.
+- There is no size limit for files, only the free space on the other PC. If the connection breaks or a PC restarts, the transfer goes on where it stopped, and each file is checked with SHA-256 at the end.
+- While a full-screen program is open, files go at 20 MB/s at most, so that an online game keeps its ping. You can turn that off.
+- Text goes without its formatting. Links to other folders (junctions and symbolic links) are skipped.
+
+What goes over the network is encrypted with the [Noise protocol](https://noiseprotocol.org), through
+the [snow](https://github.com/mcginty/snow) library, which has had no formal audit. The code pairs the two PCs: it
+works once, for two minutes, and after that each PC accepts only the other one's key.
+There is no server in between and no account. Rigvane listens on TCP and UDP port 47820, only while Send to PC is on.
 
 ## CPU temperature
 

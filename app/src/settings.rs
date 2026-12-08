@@ -349,6 +349,8 @@ pub struct Settings {
     pub show_sound: bool,
     /// A second tray icon, a speaker, that opens the mixer panel.
     pub tray_volume: bool,
+    /// Text and files to the user's other PC.
+    pub share: crate::share::ShareSettings,
     pub always_on_top: bool,
     pub click_through: bool,
     pub autostart: bool,
@@ -425,6 +427,7 @@ impl Default for Settings {
             show_game: true,
             show_sound: false,
             tray_volume: false,
+            share: Default::default(),
             always_on_top: true,
             click_through: false,
             autostart: false,

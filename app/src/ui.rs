@@ -14,6 +14,7 @@ use crate::net::NetMonitor;
 use crate::overlay::{self, regular, semibold};
 use crate::probe::{kind_of, Kind, MonState, MonitorCfg, PingState};
 use crate::settings::{Anchor, Iface, Metric, Settings, Style, TaskMgrButton, Theme, Units};
+use crate::share_app::Cmd;
 use crate::sys::SysSnap;
 use crate::update;
 
@@ -66,6 +67,9 @@ mod ic {
     pub const VOLUME: &str = "\u{E767}";
     pub const MUTE: &str = "\u{E74F}";
     pub const SETTINGS: &str = "\u{E713}";
+    pub const SEND: &str = "\u{E724}";
+    pub const FOLDER: &str = "\u{E8B7}";
+    pub const PLAY: &str = "\u{E768}";
 }
 
 // ------------------------------------------------------------------ public API
@@ -81,12 +85,13 @@ pub enum Page {
     Alerts,
     History,
     Sound,
+    Share,
     Shortcuts,
     Updates,
 }
 
 impl Page {
-    const ALL: [Page; 10] = [
+    const ALL: [Page; 11] = [
         Page::Appearance,
         Page::Position,
         Page::Metrics,
@@ -95,12 +100,13 @@ impl Page {
         Page::Alerts,
         Page::History,
         Page::Sound,
+        Page::Share,
         Page::Shortcuts,
         Page::Updates,
     ];
     /// A page by its name on the command line (demo mode), any case.
     pub fn from_name(name: &str) -> Option<Page> {
-        let names = ["appearance", "position", "metrics", "network", "servers", "alerts", "history", "sound", "shortcuts", "updates"];
+        let names = ["appearance", "position", "metrics", "network", "servers", "alerts", "history", "sound", "share", "shortcuts", "updates"];
         names.iter().position(|n| n.eq_ignore_ascii_case(name)).map(|i| Page::ALL[i])
     }
     fn title(self) -> &'static str {
@@ -113,6 +119,7 @@ impl Page {
             Page::Alerts => t("Alerts", "Ειδοποιήσεις"),
             Page::History => t("History", "Ιστορικό"),
             Page::Sound => t("Volume mixer", "Μίκτης έντασης"),
+            Page::Share => t("Send to PC", "Αποστολή σε PC"),
             Page::Shortcuts => t("Tray & shortcuts", "Tray & συντομεύσεις"),
             Page::Updates => t("Updates", "Ενημερώσεις"),
         }
@@ -127,6 +134,7 @@ impl Page {
             Page::Alerts => t("Windows notifications for temperatures and connection.", "Ειδοποιήσεις των Windows για θερμοκρασίες και σύνδεση."),
             Page::History => t("How your PC and connection did over the last minutes or hours.", "Πώς τα πήγαν το PC και η σύνδεσή σου τα τελευταία λεπτά ή ώρες."),
             Page::Sound => t("Volume for each program that plays sound.", "Ένταση για κάθε πρόγραμμα που παίζει ήχο."),
+            Page::Share => t("Text, pictures and files to your other PC on the same network.", "Κείμενο, εικόνες και αρχεία στο άλλο σου PC στο ίδιο δίκτυο."),
             Page::Shortcuts => t("Keys, tray, Task Manager and startup.", "Πλήκτρα, tray, Task Manager και εκκίνηση."),
             Page::Updates => t("Version and automatic updates from GitHub.", "Έκδοση και αυτόματες ενημερώσεις από το GitHub."),
         }
@@ -141,6 +149,7 @@ impl Page {
             Page::Alerts => ic::BELL,
             Page::History => ic::HISTORY,
             Page::Sound => ic::VOLUME,
+            Page::Share => ic::SEND,
             Page::Shortcuts => ic::KEYBOARD,
             Page::Updates => ic::SYNC,
         }
@@ -166,6 +175,7 @@ pub enum Action {
     /// Start dragging the "Rigvane volume" shortcut (to a dock, the desktop…).
     DragShortcut,
     SaveShortcutToDesktop,
+    Share(Cmd),
 }
 
 pub struct Live<'a> {
@@ -185,6 +195,7 @@ pub struct Live<'a> {
     pub speed: &'a crate::speedtest::State,
     /// The volume mixer's last reading; none until the mixer has started.
     pub audio: Option<&'a crate::audio::View>,
+    pub share: &'a crate::share_app::View,
 }
 
 impl Live<'_> {
@@ -451,8 +462,11 @@ fn sidebar(ui: &mut Ui, page: &mut Page, action: &mut Action) {
     });
     ui.add_space(22.0);
 
+    // all of them fit above the two buttons, also in a low window
+    let each = (ui.available_height() - 112.0) / Page::ALL.len() as f32;
+    ui.spacing_mut().item_spacing.y = 0.0;
     for pg in Page::ALL {
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), (each - 5.0).clamp(22.0, 38.0)), Sense::click());
         let sel = *page == pg;
         let p = ui.painter();
         if sel {
@@ -470,18 +484,17 @@ fn sidebar(ui: &mut Ui, page: &mut Page, action: &mut Action) {
             p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, pg.icon(), icon_font(15.0), if sel { ACCENT } else { SUB });
             x += 28.0;
         }
-        p.text(
-            pos2(x, rect.center().y),
-            Align2::LEFT_CENTER,
-            pg.title(),
-            if sel { semibold(13.5) } else { regular(13.5) },
-            if sel { TEXT } else { SUB },
-        );
+        let (font, color) = if sel { (semibold(13.5), TEXT) } else { (regular(13.5), SUB) };
+        let mut job = egui::text::LayoutJob::simple_singleline(pg.title().into(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.right() - x);
+        let title = p.layout_job(job);
+        p.galley(pos2(x, rect.center().y - title.size().y / 2.0), title, color);
         if resp.clicked() {
             *page = pg;
         }
-        ui.add_space(1.0);
+        ui.add_space(5.0);
     }
+    ui.spacing_mut().item_spacing.y = 8.0;
 
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
         let w = ui.available_width();
@@ -1573,6 +1586,277 @@ fn page_sound(ui: &mut Ui, s: &mut Settings, live: &Live, action: &mut Action) {
     });
 }
 
+/// What is typed on the Send to PC page.
+#[derive(Clone, Default)]
+struct ShareForm {
+    entering: bool,
+    code: String,
+    address: String,
+    picked: Option<std::net::SocketAddr>,
+    looked: Option<f64>,
+    forget: bool,
+}
+
+fn page_share(ui: &mut Ui, s: &mut Settings, v: &crate::share_app::View, action: &mut Action) {
+    let was_on = s.share.on;
+    row(
+        ui,
+        t("Send to my other PC", "Αποστολή στο άλλο μου PC"),
+        Some(t("Copy text, a picture or files here, press the shortcut, and paste on the other PC. Nothing is sent without the shortcut.", "Αντίγραψε εδώ κείμενο, εικόνα ή αρχεία, πάτα τη συντόμευση και κάνε επικόλληση στο άλλο PC. Τίποτα δεν στέλνεται χωρίς τη συντόμευση.")),
+        |ui| {
+            toggle(ui, &mut s.share.on);
+        },
+    );
+    if !was_on || v.snap.peer.is_none() {
+        note(
+            ui,
+            ic::INFO,
+            ACCENT,
+            t("Both PCs need Rigvane, with this switched on, on the same network. The first time, Windows Firewall asks about Rigvane: allow it on private networks.", "Και τα δύο PC χρειάζονται το Rigvane, με αυτό ενεργό, στο ίδιο δίκτυο. Την πρώτη φορά το τείχος προστασίας των Windows ρωτά για το Rigvane: επίτρεψέ το στα ιδιωτικά δίκτυα."),
+        );
+    }
+    if !was_on {
+        return;
+    }
+    // codes, transfers and the connection change by themselves
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    if let Some(e) = &v.error {
+        note(ui, ic::WARNING, BAD, &format!("{} {e}", t("It could not start. Another program may be using the port below.", "Δεν μπόρεσε να ξεκινήσει. Ίσως ένα άλλο πρόγραμμα χρησιμοποιεί την παρακάτω θύρα.")));
+    }
+    let id = egui::Id::NULL.with("rigvane-share-form");
+    let mut form = ui.ctx().data_mut(|d| d.get_temp::<ShareForm>(id)).unwrap_or_default();
+    match &v.snap.peer {
+        Some(pc) => share_peer(ui, pc, v, &mut form, action),
+        None => share_pairing(ui, s, v, &mut form, action),
+    }
+    share_transfers(ui, &v.snap, action);
+    ui.ctx().data_mut(|d| d.insert_temp(id, form));
+
+    group(ui, t("Settings", "Ρυθμίσεις"));
+    row(ui, t("Shortcut", "Συντόμευση"), Some(t("Sends what you copied last.", "Στέλνει ό,τι αντέγραψες τελευταίο.")), |ui| {
+        // (from the right)
+        let k = &mut s.share.shortcut;
+        egui::ComboBox::from_id_salt("share-key").width(58.0).selected_text(k.key.to_string()).show_ui(ui, |ui| {
+            for c in crate::share::Shortcut::KEYS.chars() {
+                ui.selectable_value(&mut k.key, c, c.to_string());
+            }
+        });
+        ui.spacing_mut().button_padding.x = 9.0;
+        for (name, on) in [("Shift", &mut k.shift), ("Alt", &mut k.alt), ("Win", &mut k.win), ("Ctrl", &mut k.ctrl)] {
+            if ui.add(egui::Button::new(RichText::new(name).font(semibold(12.0))).selected(*on)).clicked() {
+                *on = !*on;
+            }
+        }
+    });
+    if !s.share.shortcut.allowed() {
+        note(ui, ic::WARNING, WARN, t("Choose two or more of Ctrl, Win, Alt and Shift. Ctrl+Alt needs Win too: on many keyboards it types letters.", "Διάλεξε δύο ή περισσότερα από τα Ctrl, Win, Alt και Shift. Το Ctrl+Alt χρειάζεται και Win: σε πολλά πληκτρολόγια γράφει γράμματα."));
+    } else if v.taken {
+        note(ui, ic::WARNING, WARN, t("Another program uses this shortcut. Choose a different one.", "Ένα άλλο πρόγραμμα χρησιμοποιεί αυτή τη συντόμευση. Διάλεξε διαφορετική."));
+    }
+    let folder = s.share.folder().display().to_string();
+    row(ui, t("Received files", "Αρχεία που λαμβάνονται"), Some(&folder), |ui| {
+        if ui.button(t("Change…", "Αλλαγή…")).clicked() {
+            *action = Action::Share(Cmd::PickFolder);
+        }
+        if icon_button(ui, ic::FOLDER, t("Open", "Άνοιγμα"), false).clicked() {
+            *action = Action::Share(Cmd::OpenFolder);
+        }
+    });
+    row(ui, t("Full speed in games too", "Πλήρης ταχύτητα και στα παιχνίδια"), Some(t("Otherwise files go at 20 MB/s at most while a full-screen program is open, so that an online game keeps its ping.", "Αλλιώς τα αρχεία πηγαίνουν με έως 20 MB/s όσο είναι ανοιχτό πρόγραμμα πλήρους οθόνης, για να κρατά το online παιχνίδι το ping του.")), |ui| {
+        toggle(ui, &mut s.share.full_speed);
+    });
+    row(ui, t("Network port", "Θύρα δικτύου"), Some(t("Use the same one on both PCs.", "Βάλε την ίδια και στα δύο PC.")), |ui| {
+        ui.add(egui::DragValue::new(&mut s.share.port).range(1024..=65535).speed(0.0).update_while_editing(false));
+    });
+    note(ui, ic::INFO, SUB, t("What you send goes encrypted, straight from PC to PC, with no server in between.", "Ό,τι στέλνεις πάει κρυπτογραφημένο, απευθείας από PC σε PC, χωρίς διακομιστή ενδιάμεσα."));
+}
+
+/// The paired PC.
+fn share_peer(ui: &mut Ui, pc: &str, v: &crate::share_app::View, form: &mut ShareForm, action: &mut Action) {
+    group(ui, t("Your other PC", "Το άλλο σου PC"));
+    form.entering = false;
+    row(ui, pc, None, |ui| {
+        if form.forget {
+            if ui.button(t("Keep", "Διατήρηση")).clicked() {
+                form.forget = false;
+            }
+            if icon_button_sized(ui, ic::DELETE, t("Yes, forget it", "Ναι, να ξεχαστεί"), false, None, BAD).clicked() {
+                form.forget = false;
+                *action = Action::Share(Cmd::Forget);
+            }
+        } else {
+            if ui.button(t("Forget", "Να ξεχαστεί")).clicked() {
+                form.forget = true;
+            }
+            if v.snap.linked {
+                pill(ui, t("Connected", "Συνδεδεμένο"), GOOD);
+            } else {
+                pill(ui, t("Not found", "Δεν βρέθηκε"), WARN);
+            }
+        }
+    });
+    if !v.snap.linked && v.error.is_none() {
+        note(
+            ui,
+            ic::INFO,
+            SUB,
+            t("Rigvane keeps looking for it. If it is on, with Rigvane running, Windows Firewall may be blocking Rigvane: allow it in Windows Security → Firewall & network protection → Allow an app through firewall. One of the two PCs is enough.", "Το Rigvane συνεχίζει να το ψάχνει. Αν είναι ανοιχτό, με το Rigvane να τρέχει, ίσως το τείχος προστασίας μπλοκάρει το Rigvane: επίτρεψέ το στην Ασφάλεια των Windows → Τείχος προστασίας και προστασία δικτύου → Να επιτρέπεται μια εφαρμογή μέσω του τείχους προστασίας. Αρκεί το ένα από τα δύο PC."),
+        );
+    }
+}
+
+/// No PC is paired: show a code here, or type the other PC's.
+fn share_pairing(ui: &mut Ui, s: &Settings, v: &crate::share_app::View, form: &mut ShareForm, action: &mut Action) {
+    use crate::share::{clean_code, read_address, PairError, Pairing};
+    let snap = &v.snap;
+    form.forget = false;
+    group(ui, t("Connect your other PC", "Σύνδεσε το άλλο σου PC"));
+    row(ui, t("1. On one PC: show a code", "1. Στο ένα PC: εμφάνισε κωδικό"), Some(t("It works once, for two minutes.", "Ισχύει για μία φορά και για δύο λεπτά.")), |ui| match snap.code {
+        Some(_) => {
+            if ui.button(t("Hide", "Απόκρυψη")).clicked() {
+                *action = Action::Share(Cmd::HideCode);
+            }
+        }
+        None => {
+            if icon_button(ui, ic::SEND, t("Show a code", "Εμφάνιση κωδικού"), !form.entering).clicked() {
+                form.entering = false;
+                *action = Action::Share(Cmd::ShowCode);
+            }
+        }
+    });
+    if let Some((code, left)) = &snap.code {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(code).font(semibold(34.0)).color(ACCENT));
+                let left = left.as_secs();
+                ui.label(RichText::new(format!("{}:{:02}", left / 60, left % 60)).font(regular(12.0)).color(SUB));
+                let at: Vec<String> = snap.addresses.iter().map(|a| a.to_string()).collect();
+                if !at.is_empty() {
+                    ui.label(RichText::new(format!("{} {}", t("Address of this PC:", "Διεύθυνση αυτού του PC:"), at.join(", "))).font(regular(12.0)).color(SUB));
+                }
+            });
+        });
+        ui.add_space(2.0);
+    } else if snap.pairing == Pairing::Failed(PairError::WrongCode) && !form.entering {
+        note(ui, ic::WARNING, WARN, t("A wrong code was typed five times, so this code no longer works. Show a new one.", "Πληκτρολογήθηκε λάθος κωδικός πέντε φορές, οπότε αυτός ο κωδικός δεν ισχύει πια. Εμφάνισε νέο."));
+    }
+
+    row(ui, t("2. On the other PC: enter it", "2. Στο άλλο PC: γράψε τον"), None, |ui| {
+        let text = if form.entering { t("Close", "Κλείσιμο") } else { t("Enter a code", "Εισαγωγή κωδικού") };
+        if icon_button(ui, ic::KEYBOARD, text, false).clicked() {
+            form.entering = !form.entering;
+            if form.entering && snap.code.is_some() {
+                *action = Action::Share(Cmd::HideCode);
+            }
+        }
+    });
+    if !form.entering {
+        return;
+    }
+    let now = ui.input(|i| i.time);
+    let busy = snap.pairing == Pairing::Busy;
+    if matches!(action, Action::None) && !busy && form.looked.is_none_or(|t| now - t > 3.0) {
+        form.looked = Some(now);
+        *action = Action::Share(Cmd::Look);
+    }
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if snap.found.is_empty() {
+            ui.label(RichText::new(t("Looking for a PC that shows a code…", "Αναζήτηση PC που εμφανίζει κωδικό…")).font(regular(12.5)).color(SUB));
+        } else {
+            if form.picked.is_none() && form.address.trim().is_empty() {
+                form.picked = snap.found.first().map(|f| f.addr);
+            }
+            ui.horizontal_wrapped(|ui| {
+                for f in &snap.found {
+                    let on = form.picked == Some(f.addr);
+                    if ui.add(egui::Button::new(RichText::new(&f.name).font(semibold(13.0))).selected(on)).on_hover_text(f.addr.ip().to_string()).clicked() {
+                        form.picked = Some(f.addr);
+                        form.address.clear();
+                    }
+                }
+            });
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t("Not in the list? Its address:", "Δεν είναι στη λίστα; Η διεύθυνσή του:")).font(regular(12.5)).color(SUB));
+            if ui.add(egui::TextEdit::singleline(&mut form.address).hint_text("192.168.1.20").desired_width(150.0)).changed() {
+                form.picked = None;
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t("Code", "Κωδικός")).font(semibold(13.0)).color(TEXT));
+            let code = ui.add(egui::TextEdit::singleline(&mut form.code).hint_text("XXXX-XXXX").font(semibold(16.0)).desired_width(130.0).char_limit(16));
+            let to = form.picked.or_else(|| read_address(&form.address, s.share.port));
+            let ready = !busy && clean_code(&form.code).is_some();
+            let enter = code.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let click = ui.add_enabled_ui(ready && to.is_some(), |ui| icon_button(ui, ic::SEND, t("Connect", "Σύνδεση"), true).clicked()).inner;
+            if let Some(to) = to.filter(|_| ready && (click || enter)) {
+                *action = Action::Share(Cmd::Pair(to, form.code.clone()));
+            }
+            if busy {
+                ui.spinner();
+            }
+        });
+    });
+    ui.add_space(2.0);
+    let problem = match &snap.pairing {
+        Pairing::Idle | Pairing::Busy => return,
+        Pairing::Unreachable => t("That PC does not answer. Windows Firewall may be blocking Rigvane there. Allow it, or do it the other way round: show the code on this PC and type it there.", "Αυτό το PC δεν απαντά. Ίσως το τείχος προστασίας μπλοκάρει εκεί το Rigvane. Επίτρεψέ το, ή κάνε το ανάποδα: εμφάνισε τον κωδικό σε αυτό το PC και γράψε τον εκεί."),
+        Pairing::Failed(PairError::WrongCode) => t("The code is not right.", "Ο κωδικός δεν είναι σωστός."),
+        Pairing::Failed(PairError::NoCode) => t("That PC shows no code now. Show a new one there.", "Αυτό το PC δεν εμφανίζει κωδικό τώρα. Εμφάνισε νέο εκεί."),
+        Pairing::Failed(PairError::Version) => t("The two PCs have different versions of Rigvane. Update both.", "Τα δύο PC έχουν διαφορετικές εκδόσεις του Rigvane. Ενημέρωσε και τα δύο."),
+        Pairing::Failed(PairError::Lost) => t("The connection was lost. Try again.", "Η σύνδεση χάθηκε. Δοκίμασε ξανά."),
+    };
+    note(ui, ic::WARNING, WARN, problem);
+}
+
+/// Files on their way, in line, and interrupted.
+fn share_transfers(ui: &mut Ui, snap: &crate::share::Snapshot, action: &mut Action) {
+    use crate::share_app::{label, percent, progress, short, stop_reason};
+    let waiting = snap.waiting + snap.preparing;
+    if snap.sending.is_none() && snap.receiving.is_none() && snap.interrupted.is_empty() && waiting == 0 {
+        return;
+    }
+    group(ui, t("Files", "Αρχεία"));
+    let moving = [(&snap.sending, t("Sending", "Αποστολή")), (&snap.receiving, t("Receiving", "Λήψη"))];
+    for (tr, what) in moving.into_iter().filter_map(|(x, what)| Some((x.as_ref()?, what))) {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(what).font(regular(12.5)).color(SUB));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button(t("Cancel", "Ακύρωση")).clicked() {
+                        *action = Action::Share(Cmd::Cancel(tr.id.clone()));
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(label(&tr.first, tr.more)).font(semibold(13.5)).color(TEXT)).truncate());
+                    });
+                });
+            });
+            ui.add(egui::ProgressBar::new(percent(tr)).desired_height(6.0).fill(ACCENT));
+            ui.label(RichText::new(progress(tr, snap.linked)).font(regular(12.0)).color(SUB));
+        });
+        ui.add_space(2.0);
+    }
+    if waiting > 0 {
+        ui.label(RichText::new(format!("{} {waiting}", t("Waiting in line:", "Σε αναμονή:"))).font(regular(12.5)).color(SUB));
+    }
+    for x in &snap.interrupted {
+        let why = x.why.as_ref().map(stop_reason).unwrap_or_else(|| t("Interrupted when Rigvane closed.", "Διακόπηκε όταν έκλεισε το Rigvane.").into());
+        row(ui, &label(&short(&x.first, 20), x.more), Some(&why), |ui| {
+            if ui.button(t("Remove", "Αφαίρεση")).clicked() {
+                *action = Action::Share(Cmd::Cancel(x.id.clone()));
+            }
+            if icon_button(ui, ic::PLAY, t("Continue", "Συνέχεια"), true).clicked() {
+                *action = Action::Share(Cmd::Resume(x.id.clone()));
+            }
+        });
+    }
+}
+
 /// The "Rigvane volume" shortcut as a tile to drag out of the window.
 fn shortcut_tile(ui: &mut Ui) -> Response {
     let id = egui::Id::NULL.with("rigvane-volume-icon");
@@ -1745,6 +2029,10 @@ fn page_shortcuts(ui: &mut Ui, s: &mut Settings, live: &Live) {
         };
         line(ui, &["Ctrl", "Alt", "N"], t("Show / hide widget", "Εμφάνιση / απόκρυψη widget"));
         line(ui, &["Ctrl", "Alt", "M"], t("Open / close settings", "Άνοιγμα / κλείσιμο ρυθμίσεων"));
+        if s.share.on {
+            let keys = s.share.shortcut.parts();
+            line(ui, &keys.iter().map(|k| k.as_str()).collect::<Vec<_>>(), t("Send what you copied to your other PC", "Αποστολή όσων αντέγραψες στο άλλο σου PC"));
+        }
         line(ui, &[t("Tray click", "Κλικ στο tray")], t("Settings", "Ρυθμίσεις"));
         line(ui, &[t("Tray middle click", "Μεσαίο κλικ στο tray")], t("Show / hide widget", "Εμφάνιση / απόκρυψη widget"));
         line(ui, &[t("Tray right click", "Δεξί κλικ στο tray")], t("Menu: Task Manager, update, quit", "Μενού: Task Manager, ενημέρωση, έξοδος"));
@@ -1856,6 +2144,7 @@ pub fn settings_ui(ui: &mut Ui, s: &mut Settings, live: &Live, page: &mut Page) 
                             Page::Alerts => page_alerts(ui, s, live, &mut action),
                             Page::History => page_history(ui, s, live),
                             Page::Sound => page_sound(ui, s, live, &mut action),
+                            Page::Share => page_share(ui, s, live.share, &mut action),
                             Page::Shortcuts => page_shortcuts(ui, s, live),
                             Page::Updates => page_updates(ui, s, live, &mut action),
                         }
@@ -1886,6 +2175,117 @@ mod tests {
         // what Windows hands back is rarely a whole percent
         for v in [0.25, 0.2500001, 0.149999, 0.58, 0.0, 1.0, 0.123] {
             assert_eq!(row_frame(v), None, "volume {v}");
+        }
+    }
+
+    /// The texts of what was drawn, each with its place.
+    fn texts_of(shape: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
+        match shape {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts_of(s, clip, out)),
+            egui::Shape::Text(t) => {
+                let at = t.galley.rect.translate(t.pos.to_vec2());
+                if at.intersects(clip) && !t.galley.text().trim().is_empty() {
+                    out.push((t.galley.text().into(), at));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What is wrong with a page in the smallest settings window.
+    fn problems(size: egui::Vec2, mut draw: impl FnMut(&mut Ui)) -> Vec<String> {
+        let ctx = egui::Context::default();
+        crate::install_fonts(&ctx);
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                apply_style(ui);
+                draw(ui);
+            });
+            out.textures_delta.clear();
+            texts.clear();
+            out.shapes.iter().for_each(|s| texts_of(&s.shape, s.clip_rect, &mut texts));
+        }
+        assert!(texts.len() > 3);
+        let mut bad = Vec::new();
+        for (i, (a, ra)) in texts.iter().enumerate() {
+            if ra.left() < 0.0 || ra.right() > size.x || ra.bottom() > size.y {
+                bad.push(format!("outside: {a:?} {ra:?}"));
+            }
+            for (b, rb) in &texts[i + 1..] {
+                let both = ra.intersect(*rb);
+                if both.width() > 1.0 && both.height() > 4.0 {
+                    bad.push(format!("over each other: {a:?} and {b:?}"));
+                }
+            }
+        }
+        bad
+    }
+
+    fn share_views() -> Vec<(&'static str, bool, crate::share_app::View)> {
+        use crate::share::{PairError, Pairing, SendError, Snapshot, Stop, Transfer, Why};
+        use crate::share_app::View;
+        let long = format!("{}.mkv", "A very long name of a film ".repeat(8));
+        let none = Snapshot::default();
+        let tr = Transfer { id: "1".into(), first: long.clone(), more: 12, done: 13_314_398_618, bytes: 53_794_465_382, speed: 1.1e8, checking: false };
+        let code = Snapshot { code: Some(("ABCD-2345".into(), std::time::Duration::from_secs(99))), addresses: vec![[192, 168, 100, 120].into(), [10, 0, 0, 5].into()], ..none.clone() };
+        let found = |n: &str| crate::share::Found { name: n.into(), addr: ([192, 168, 1, 5], 47820).into() };
+        let enter = |pairing| Snapshot { found: vec![found("LAPTOP"), found("DESKTOP-ABCDEFG")], pairing, ..none.clone() };
+        let stop = |why| crate::share::Interrupted { id: "2".into(), first: long.clone(), more: 3, why };
+        let full = Snapshot {
+            peer: Some("DESKTOP-ABCDEFG".into()),
+            waiting: 2,
+            sending: Some(tr.clone()),
+            receiving: Some(Transfer { checking: true, ..tr }),
+            interrupted: vec![stop(None), stop(Some(Stop::There(Why::NoSpace { need: 1 << 40, free: 1 << 30 }))), stop(Some(Stop::Here(SendError::Read { name: long.clone(), why: "Access is denied. (os error 5)".into() })))],
+            ..none.clone()
+        };
+        let view = |snap| View { snap, ..Default::default() };
+        let mut v = vec![
+            ("new", false, view(none.clone())),
+            ("code", false, view(code)),
+            ("looking", true, view(none.clone())),
+            ("linked", false, view(Snapshot { linked: true, ..full.clone() })),
+            ("not linked", false, view(full)),
+            ("error", false, View { error: Some("Only one usage of each socket address is normally permitted. (os error 10048)".into()), taken: true, ..Default::default() }),
+        ];
+        for p in [Pairing::Busy, Pairing::Unreachable, Pairing::Failed(PairError::WrongCode), Pairing::Failed(PairError::NoCode), Pairing::Failed(PairError::Version), Pairing::Failed(PairError::Lost)] {
+            v.push(("entering", true, view(enter(p))));
+        }
+        v
+    }
+
+    /// In every language and state, no text of the Send to PC page runs out of
+    /// the smallest window or over another one.
+    #[test]
+    fn the_send_to_pc_page_fits() {
+        let mut bad = Vec::new();
+        for lang in crate::i18n::Lang::ALL {
+            crate::i18n::set(lang);
+            for (what, entering, v) in share_views() {
+                let mut s = Settings::default();
+                s.share.on = true;
+                s.share.folder = r"D:\Documents and downloads\Things from my other computer\Received".into();
+                // (as wide as the page is in a window of 800 points)
+                for p in problems(vec2(800.0 - 224.0 - 64.0, 4000.0), |ui| {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL.with("rigvane-share-form"), ShareForm { entering, ..Default::default() }));
+                    page_share(ui, &mut s, &v, &mut Action::None);
+                }) {
+                    bad.push(format!("{lang:?}, {what}: {p}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} problems\n{}", bad.len(), bad.join("\n"));
+    }
+
+    #[test]
+    fn the_list_of_pages_fits_a_low_window() {
+        for lang in crate::i18n::Lang::ALL {
+            crate::i18n::set(lang);
+            // (the panel has a margin of 18 and 14 above and below)
+            let bad = problems(vec2(224.0 - 28.0, 520.0 - 32.0), |ui| sidebar(ui, &mut Page::Share, &mut Action::None));
+            assert!(bad.is_empty(), "{lang:?}\n{}", bad.join("\n"));
         }
     }
 }

@@ -114,6 +114,9 @@ pub fn audio() -> crate::audio::View {
 
 pub fn settings(d: Demo) -> Settings {
     let mon = |name: &str, target: &str| MonitorCfg { name: name.into(), target: target.into() };
+    let mut share = crate::share::ShareSettings::default();
+    share.on = true;
+    share.folder = r"C:\Users\x\Downloads\Rigvane".into();
     Settings {
         style: d.style,
         theme: d.theme,
@@ -137,8 +140,16 @@ pub fn settings(d: Demo) -> Settings {
             crate::speedtest::Result { at: 1_796_400_000, down: 61.2e6, up: 11.8e6, ping_ms: 14.0 },
             crate::speedtest::Result { at: 1_796_486_400, down: 58.9e6, up: 12.1e6, ping_ms: 13.0 },
         ],
+        share,
         ..Settings::default()
     }
+}
+
+/// A made-up PC with a transfer, for the Send to PC page. The demo opens no port.
+pub fn share() -> crate::share_app::View {
+    use crate::share::{Snapshot, Transfer};
+    let sending = Transfer { id: String::new(), first: "holiday.mp4".into(), more: 2, done: 13_314_398_618, bytes: 53_794_465_382, speed: 113.0 * 1024.0 * 1024.0, checking: false };
+    crate::share_app::View { snap: Snapshot { peer: Some("LAPTOP".into()), linked: true, sending: Some(sending), ..Default::default() }, ..Default::default() }
 }
 
 #[cfg(test)]

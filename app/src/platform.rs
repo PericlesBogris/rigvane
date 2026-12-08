@@ -485,6 +485,39 @@ pub fn keep_awake(on: bool) {
     let _ = on;
 }
 
+/// Windows' window to choose a folder, above `owner`.
+#[cfg(windows)]
+pub fn pick_folder(now: &std::path::Path, owner: Option<isize>) -> Option<std::path::PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let pick = || -> windows::core::Result<std::path::PathBuf> {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&windows::core::HSTRING::from(now.as_os_str()), None) {
+                let _ = d.SetFolder(&item);
+            }
+            d.Show(owner.map(|h| HWND(h as *mut _)))?;
+            let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = name.to_hstring().to_os_string().into();
+            CoTaskMemFree(Some(name.0 as *const _));
+            Ok(path)
+        };
+        let picked = pick().ok();
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        picked
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pick_folder(_now: &std::path::Path, _owner: Option<isize>) -> Option<std::path::PathBuf> {
+    None
+}
+
 /// Open a folder in Explorer.
 pub fn open_folder(p: &std::path::Path) {
     if p.is_dir() {

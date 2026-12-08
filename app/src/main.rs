@@ -20,6 +20,7 @@ mod secret;
 mod speedtest;
 mod settings;
 mod share;
+mod share_app;
 mod start;
 mod ssl;
 mod sys;
@@ -140,12 +141,18 @@ struct App {
     cpu_alarm: notify::Alarm,
     gpu_alarm: notify::Alarm,
     ping_alarm: notify::Alarm,
+    /// Send to PC.
+    share: share_app::ShareApp,
+    /// The user said to quit although files are on their way.
+    quit_anyway: Arc<std::sync::atomic::AtomicBool>,
+    /// That question is open.
+    quit_asked: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Title of the window with the details; it is also found by it.
 const POPUP_TITLE: &str = "Rigvane · details";
 
-fn install_fonts(ctx: &egui::Context) {
+pub(crate) fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let mut prop_front: Vec<String> = Vec::new();
     for (key, file) in [("segoe", "segoeui.ttf"), ("segoe-sym", "seguisym.ttf")] {
@@ -316,6 +323,9 @@ impl App {
             cpu_alarm: notify::Alarm::default(),
             gpu_alarm: notify::Alarm::default(),
             ping_alarm: notify::Alarm::default(),
+            share: share_app::ShareApp::new(if demo.is_some() { demo::share() } else { Default::default() }),
+            quit_anyway: Default::default(),
+            quit_asked: Default::default(),
             procs_wanted,
             popup: None,
             popup_bare: false,
@@ -645,6 +655,7 @@ impl App {
         let main_id = tray.icon.id().clone();
         let speaker_id = self.vol_tray.as_ref().map(|v| v.id().clone());
         let mut speaker_click = None;
+        let mut quit = false;
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             if ev.id == tray.settings_id {
                 self.show_settings = true;
@@ -667,8 +678,7 @@ impl App {
                 self.update_notified = None;
                 self.show_settings = true;
             } else if ev.id == tray.quit_id {
-                self.quitting = true;
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+                quit = true;
             }
         }
         while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
@@ -701,6 +711,8 @@ impl App {
             } else if ev.id == self.hk_settings {
                 self.show_settings = !self.show_settings;
                 self.focus_settings = self.show_settings;
+            } else if self.share.is_hotkey(ev.id) {
+                self.share.send();
             }
         }
         // Live numbers in the tray tooltip.
@@ -708,7 +720,8 @@ impl App {
             self.last_tooltip = Instant::now();
             let (d, du) = net::fmt_rate(self.net.down, self.s.units);
             let (u, uu) = net::fmt_rate(self.net.up, self.s.units);
-            let mut tip = format!("Rigvane\n↓ {d} {du}   ↑ {u} {uu}\nCPU {:.0}%", self.snap.cpu_usage);
+            let files = self.share.tooltip().map(|l| l + "\n").unwrap_or_default();
+            let mut tip = format!("Rigvane\n{files}↓ {d} {du}   ↑ {u} {uu}\nCPU {:.0}%", self.snap.cpu_usage);
             if let Some(t) = self.snap.cpu_temp {
                 tip += &format!(" · {t:.0}°C");
             }
@@ -726,6 +739,9 @@ impl App {
         if let Some(rect) = speaker_click {
             self.click_speaker(rect);
         }
+        if quit {
+            self.quit(ctx);
+        }
         // ui() isn't called while the overlay is hidden; keep it running if
         // the settings window or the mixer panel is open so it stays alive.
         if self.s.hidden && (self.show_settings || self.panel.is_some()) {
@@ -739,6 +755,26 @@ impl App {
 }
 
 impl App {
+    /// End Rigvane. While files are on their way it asks first.
+    fn quit(&mut self, ctx: &egui::Context) {
+        if !self.share.busy() {
+            self.quitting = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if self.quit_asked.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let (yes, asked, ctx) = (self.quit_anyway.clone(), self.quit_asked.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            if platform::ask_yes_no(share_app::quit_question()) {
+                yes.store(true, std::sync::atomic::Ordering::Relaxed);
+                ctx.request_repaint();
+            }
+            asked.store(false, std::sync::atomic::Ordering::Relaxed);
+        });
+    }
+
     /// Exchange settings and results with the background threads.
     fn sync_background(&mut self) {
         if let Ok(mut t) = self.ping_target.try_lock() {
@@ -956,6 +992,14 @@ impl eframe::App for App {
             );
         }
         self.sync_background();
+        if !self.demo {
+            self.share.sync(&mut self.s.share, self._hotkeys.as_ref());
+            if self.quit_anyway.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                self.share.stop();
+                self.quitting = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
         self.collect_speed_test();
         self.alerts();
         let wait = interval.saturating_sub(self.last_tick.elapsed());
@@ -1152,6 +1196,7 @@ impl eframe::App for App {
                 remote_status: self.remote_status.lock().ok().and_then(|g| g.clone()),
                 speed: &speed_snap,
                 audio: self.audio_view.as_ref(),
+                share: &self.share.view,
             };
             let mut page = self.page;
             let mut close = false;
@@ -1182,10 +1227,7 @@ impl eframe::App for App {
             }
             match action {
                 ui::Action::ResetTotals => self.net.reset(),
-                ui::Action::Quit => {
-                    self.quitting = true;
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
-                }
+                ui::Action::Quit => self.quit(&ctx),
                 ui::Action::ToTray => {
                     close = true;
                     s.hidden = true;
@@ -1203,6 +1245,10 @@ impl eframe::App for App {
                     self.update_notified = None;
                     update::check(self.upd.clone());
                 }
+                ui::Action::InstallUpdate if self.share.busy() => notify::toast(
+                    t("The update has to wait", "Η ενημέρωση πρέπει να περιμένει"),
+                    t("Files are on their way. Install it when they are done.", "Μεταφέρονται αρχεία. Εγκατάστησέ την όταν τελειώσουν."),
+                ),
                 ui::Action::InstallUpdate => {
                     if let update::Status::Available { asset_api: Some(url), .. } = &self.upd_snap {
                         update::install(self.upd.clone(), url.clone());
@@ -1242,6 +1288,7 @@ impl eframe::App for App {
                     Ok(lnk) => tray_mixer::reveal(&lnk),
                     Err(e) => notify::toast("Rigvane", &format!("{} {e}", t("The shortcut could not be created.", "Δεν ήταν δυνατή η δημιουργία της συντόμευσης."))),
                 },
+                ui::Action::Share(cmd) => self.share.act(cmd, &s.share),
                 ui::Action::None => {}
             }
             if let Some(id) = self.telegram_chat.lock().ok().and_then(|mut f| f.take()) {
@@ -1277,6 +1324,13 @@ fn main() -> eframe::Result {
         // The "Rigvane volume" shortcut: a running Rigvane opens its mixer, and this copy is done.
         if open_mixer && tray_mixer::signal_running() {
             return Ok(());
+        }
+        // (after an update the old one is already on its way out)
+        if !args.iter().any(|a| a == "--updated") && platform::transfer_running() {
+            i18n::set(i18n::Lang::from_windows(platform::ui_langid()));
+            if !platform::ask_yes_no(t("The Rigvane that is open is sending or receiving files. Close it and start again? The files can go on later.", "Το Rigvane που είναι ανοιχτό στέλνει ή λαμβάνει αρχεία. Να κλείσει και να ξεκινήσει ξανά; Τα αρχεία θα μπορούν να συνεχίσουν αργότερα.")) {
+                return Ok(());
+            }
         }
         platform::close_other_instances();
         if let Some(dir) = eframe::storage_dir("Rigvane") {

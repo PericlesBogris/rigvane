@@ -267,8 +267,8 @@ struct Inner {
 
 pub struct Node {
     inner: Arc<Inner>,
-    answerer: Option<Answerer>,
-    accept: Option<JoinHandle<()>>,
+    answerer: Mutex<Option<Answerer>>,
+    accept: Mutex<Option<JoinHandle<()>>>,
 }
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle<()>> {
@@ -327,7 +327,7 @@ impl Node {
         spawn("dial", move || i.dial_loop())?;
         let i = inner.clone();
         let accept = spawn("accept", move || i.accept_loop(listener))?;
-        Ok(Node { inner, answerer: Some(answerer), accept: Some(accept) })
+        Ok(Node { inner, answerer: Mutex::new(Some(answerer)), accept: Mutex::new(Some(accept)) })
     }
 
     pub fn send_clip(&self, clip: Clip) {
@@ -531,7 +531,7 @@ impl Node {
     }
 
     /// Ends the link and frees the port. Transfers can go on at the next start.
-    pub fn stop(&mut self) {
+    pub fn stop(&self) {
         let i = &self.inner;
         if i.stop.swap(true, Ordering::SeqCst) {
             return;
@@ -544,8 +544,8 @@ impl Node {
         // wake `accept` up
         let at = if i.at.is_unspecified() { Ipv4Addr::LOCALHOST } else { i.at };
         let woken = TcpStream::connect_timeout(&(at, i.port).into(), Duration::from_secs(1)).is_ok();
-        self.answerer = None;
-        if let Some(t) = self.accept.take().filter(|_| woken) {
+        *lock(&self.answerer) = None;
+        if let Some(t) = lock(&self.accept).take().filter(|_| woken) {
             let _ = t.join();
         }
     }
@@ -1747,7 +1747,7 @@ mod tests {
     #[test]
     fn nobody_there() {
         let t = Temp::new("node-nobody");
-        let (a, mut b) = two(&t);
+        let (a, b) = two(&t);
         b.node.stop();
         until("noticed", || !a.linked());
         let (p, _) = source(&t, "x.bin", 1000);
@@ -1846,7 +1846,7 @@ mod tests {
     #[test]
     fn stop_frees_the_port() {
         let t = Temp::new("node-stop");
-        let (mut a, _b) = two(&t);
+        let (a, _b) = two(&t);
         let start = Instant::now();
         a.node.stop();
         assert!(start.elapsed() < Duration::from_secs(1));
