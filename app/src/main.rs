@@ -19,6 +19,7 @@ mod sensor_install;
 mod secret;
 mod speedtest;
 mod settings;
+mod share;
 mod start;
 mod ssl;
 mod sys;
