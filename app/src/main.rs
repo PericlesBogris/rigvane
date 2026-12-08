@@ -993,7 +993,8 @@ impl eframe::App for App {
         }
         self.sync_background();
         if !self.demo {
-            self.share.sync(&mut self.s.share, self._hotkeys.as_ref());
+            let shown = self.show_settings && self.page == ui::Page::Share;
+            self.share.sync(&mut self.s.share, self._hotkeys.as_ref(), shown);
             if self.quit_anyway.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 self.share.stop();
                 self.quitting = true;

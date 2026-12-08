@@ -43,6 +43,7 @@ struct Record {
 enum Line {
     Begin { index: usize, name: String, size: u64, mtime: i64 },
     End { index: usize, name: String },
+    Skip { index: usize },
     All,
 }
 
@@ -97,6 +98,10 @@ struct Current {
     bad: u8,
     /// The copied files (not folders) that are here.
     landed: Vec<PathBuf>,
+    /// How many files the other PC left out.
+    skipped: usize,
+    /// The first thing that was copied, and how many more.
+    label: (String, usize),
     over: bool,
 }
 
@@ -154,7 +159,7 @@ impl Intake {
 
     pub fn progress(&self) -> Option<Progress> {
         let c = self.current.as_ref().filter(|c| !c.over)?;
-        let (first, more) = c.label();
+        let (first, more) = c.label.clone();
         Some(Progress { id: c.rec.id.clone(), first, more, done: c.before.saturating_add(c.part.as_ref().map_or(0, |p| p.pos.max(c.check))), bytes: c.bytes, checking: c.check > 0, active: c.expect != Expect::Nothing })
     }
 
@@ -199,6 +204,11 @@ impl Intake {
             Msg::Data(b) => self.with(|c| c.data(&b)),
             Msg::FileEnd { index, sha256 } => {
                 let mut m = self.with(|c| c.end(index as usize, &sha256));
+                m.extend(self.finish());
+                m
+            }
+            Msg::Skip { index } => {
+                let mut m = self.with(|c| c.skip(index as usize));
                 m.extend(self.finish());
                 m
             }
@@ -294,7 +304,7 @@ impl Intake {
             c.note(&Line::All);
             let mut roots: Vec<PathBuf> = c.rec.folders.iter().map(|(_, n)| c.rec.into.join(n)).collect();
             roots.append(&mut c.landed);
-            self.arrived = Some(Arrived { id: id.clone(), roots, files: c.rec.entries.iter().filter(|e| !e.dir).count() });
+            self.arrived = Some(Arrived { id: id.clone(), roots, files: c.rec.entries.iter().filter(|e| !e.dir).count().saturating_sub(c.skipped) });
         }
         Some(Msg::Done { id })
     }
@@ -354,6 +364,14 @@ impl Intake {
                     c.index = index + 1;
                     c.land(index, &name);
                 }
+                Line::Skip { index } => {
+                    begun = None;
+                    c.index = index + 1;
+                    c.skipped += 1;
+                    if let Some(e) = c.rec.entries.get_mut(index) {
+                        e.size = 0;
+                    }
+                }
                 Line::All => {
                     c.over = true;
                     c.index = c.rec.entries.len();
@@ -373,9 +391,23 @@ impl Intake {
     }
 }
 
+fn label(entries: &[Entry]) -> (String, usize) {
+    let mut roots = 0;
+    let mut last: Option<&String> = None;
+    // (what belongs to one root comes in one piece)
+    for e in entries {
+        let r = e.path.first();
+        if r != last {
+            roots += 1;
+            last = r;
+        }
+    }
+    (entries.first().and_then(|e| e.path.first()).cloned().unwrap_or_default(), usize::max(roots, 1) - 1)
+}
+
 impl Current {
     fn new(rec: Record, log: File) -> Current {
-        let mut c = Current { rec, log, index: 0, before: 0, bytes: 0, part: None, check: 0, expect: Expect::Nothing, bad: 0, landed: Vec::new(), over: false };
+        let mut c = Current { label: label(&rec.entries), skipped: 0, rec, log, index: 0, before: 0, bytes: 0, part: None, check: 0, expect: Expect::Nothing, bad: 0, landed: Vec::new(), over: false };
         c.count();
         c
     }
@@ -384,20 +416,6 @@ impl Current {
         let sum = |e: &[Entry]| e.iter().fold(0u64, |s, e| s.saturating_add(e.size));
         self.before = sum(self.rec.entries.get(..self.index).unwrap_or(&self.rec.entries));
         self.bytes = sum(&self.rec.entries);
-    }
-
-    fn label(&self) -> (String, usize) {
-        let mut roots = 0;
-        let mut last: Option<&String> = None;
-        // (what belongs to one root comes in one piece)
-        for e in &self.rec.entries {
-            let r = e.path.first();
-            if r != last {
-                roots += 1;
-                last = r;
-            }
-        }
-        (self.rec.entries.first().and_then(|e| e.path.first()).cloned().unwrap_or_default(), usize::max(roots, 1) - 1)
     }
 
     fn note(&mut self, l: &Line) {
@@ -517,6 +535,25 @@ impl Current {
             p.mark = mark;
         }
         self.expect = Expect::Data;
+        Ok(vec![])
+    }
+
+    /// The file does not come.
+    fn skip(&mut self, index: usize) -> Result<Vec<Msg>, Why> {
+        match self.expect {
+            Expect::Nothing => return Ok(vec![]),
+            Expect::Over if index != self.index => return Ok(vec![]),
+            _ => {}
+        }
+        let entry = self.rec.entries.get_mut(index).filter(|e| index == self.index && self.check == 0 && !e.dir).ok_or(Why::Damaged)?;
+        self.bytes = self.bytes.saturating_sub(std::mem::take(&mut entry.size));
+        self.drop_part();
+        self.note(&Line::Skip { index });
+        self.skipped += 1;
+        self.index += 1;
+        self.bad = 0;
+        self.expect = Expect::Start;
+        self.folders_here()?;
         Ok(vec![])
     }
 
@@ -1203,5 +1240,134 @@ mod tests {
         f.seek(SeekFrom::Start((4 << 30) + 77)).unwrap();
         f.read_exact(&mut b).unwrap();
         assert_eq!(&b, b"beyond");
+    }
+
+    #[test]
+    fn a_file_that_is_gone_is_left_out() {
+        let mut t = Two::new("gone");
+        for n in ["1.txt", "2.txt", "3.txt"] {
+            t.put(&format!("d/{n}"), n.as_bytes());
+        }
+        t.offer(&[t.src.join("d")]);
+        std::fs::remove_file(t.src.join("d/2.txt")).unwrap();
+        assert!(t.go(usize::MAX));
+        assert_eq!(t.said, []);
+        assert!(t.into.join("d/1.txt").exists() && !t.into.join("d/2.txt").exists() && t.into.join("d/3.txt").exists());
+        assert_eq!(t.run.as_ref().unwrap().job.left_out(), Some(("2.txt".into(), 0)));
+        assert_eq!(t.parts(), 0);
+        assert!(t.intake.progress().is_none());
+    }
+
+    #[test]
+    fn a_half_sent_file_that_is_gone_is_left_out() {
+        let mut t = Two::new("half-gone");
+        t.put("d/1.bin", &noise(5 << 20));
+        t.put("d/2.txt", b"two");
+        t.offer(&[t.src.join("d")]);
+        assert!(!t.go(60));
+        assert_eq!(t.parts(), 1);
+        std::fs::remove_file(t.src.join("d/1.bin")).unwrap();
+        // both PCs were off
+        t.restart();
+        assert!(!t.go(2), "the second message leaves it out");
+        t.restart();
+        assert!(t.go(usize::MAX));
+        assert_eq!((t.parts(), t.said.len()), (0, 0));
+        assert!(!t.into.join("d/1.bin").exists() && t.into.join("d/2.txt").exists());
+        assert_eq!(t.run.as_ref().unwrap().job.left_out(), Some(("1.bin".into(), 0)));
+    }
+
+    #[test]
+    fn a_drive_that_is_gone_stops_the_transfer() {
+        let mut t = Two::new("drive");
+        t.put("d/1.txt", b"1");
+        t.put("d/2.txt", b"2");
+        t.offer(&[t.src.join("d")]);
+        std::fs::rename(&t.src, t.t.0.join("unplugged")).unwrap();
+        let run = t.run.as_mut().unwrap();
+        run.resume(0, 0);
+        run.ready();
+        let end = std::iter::repeat_with(|| run.next()).find(|s| !matches!(s, Ok(Step::Working)));
+        assert!(matches!(end, Some(Err(SendError::Read { .. }))), "{end:?}");
+        assert_eq!(run.job.left_out(), None);
+    }
+
+    /// Sends a file that a program writes to `times` while it is sent.
+    fn written_meanwhile(t: &mut Two, p: &Path, times: u8) -> Result<(), SendError> {
+        t.run.as_mut().unwrap().connected();
+        let (mut sent, mut written) = (0, 0);
+        loop {
+            let m = match t.run.as_mut().unwrap().next()? {
+                Step::Send(m) => m,
+                Step::Working => continue,
+                Step::Wait => {
+                    assert!(t.intake.busy(), "both wait");
+                    let a = t.intake.work();
+                    t.answer(a);
+                    continue;
+                }
+            };
+            match &m {
+                Msg::FileStart { .. } => sent = 0,
+                Msg::Data(_) => sent += 1,
+                _ => {}
+            }
+            if sent == 30 && written < times {
+                sent += 1;
+                written += 1;
+                std::thread::sleep(Duration::from_millis(20));
+                OpenOptions::new().write(true).open(p).unwrap().write_all(&vec![b'A' + written; 4 << 20]).unwrap();
+            }
+            let a = t.intake.on(m);
+            if t.answer(a) {
+                return Ok(());
+            }
+        }
+    }
+
+    #[test]
+    fn a_source_written_while_it_is_sent_starts_over() {
+        let mut t = Two::new("torn");
+        let p = t.put("a.bin", &vec![b'A'; 4 << 20]);
+        t.offer(&[p.clone()]);
+        assert_eq!(written_meanwhile(&mut t, &p, 1), Ok(()));
+        let got = std::fs::read(t.into.join("a.bin")).unwrap();
+        assert!(got.len() == 4 << 20 && got.iter().all(|b| *b == b'B'), "a mix that never existed");
+    }
+
+    #[test]
+    fn a_source_that_never_rests_is_not_sent() {
+        // alone it stops the transfer
+        let mut t = Two::new("restless");
+        let p = t.put("a.bin", &vec![b'A'; 4 << 20]);
+        t.offer(&[p.clone()]);
+        assert_eq!(written_meanwhile(&mut t, &p, 20), Err(SendError::Changing("a.bin".into())));
+        assert!(!t.into.join("a.bin").exists());
+        // among others it is left out
+        let mut t = Two::new("restless-2");
+        let p = t.put("d/a.bin", &vec![b'A'; 4 << 20]);
+        t.put("d/b.txt", b"b");
+        t.offer(&[t.src.join("d")]);
+        assert_eq!(written_meanwhile(&mut t, &p, 20), Err(SendError::Changing("a.bin".into())));
+        // the user lets it go on all the same
+        t.intake.disconnected();
+        t.restart();
+        assert_eq!(written_meanwhile(&mut t, &p, 20), Ok(()));
+        assert_eq!(t.run.as_ref().unwrap().job.left_out(), Some(("a.bin".into(), 0)));
+        assert!(!t.into.join("d/a.bin").exists() && t.into.join("d/b.txt").exists() && t.parts() == 0);
+    }
+
+    #[test]
+    fn progress_costs_the_same_with_many_files() {
+        let t = Temp::new("many");
+        let entries = (0..200_000).map(|i| Entry { path: vec!["d".into(), format!("{i}.txt")], dir: false, size: 1 }).collect();
+        let rec = Record { id: "0".repeat(32), into: t.0.clone(), entries, folders: vec![("d".into(), "d".into())] };
+        let mut k = Intake::new(&t.0, &t.0);
+        k.current = Some(Current::new(rec, open_log(&t.0.join("log")).unwrap()));
+        let start = std::time::Instant::now();
+        for _ in 0..2_000 {
+            assert_eq!(k.progress().unwrap().first, "d");
+        }
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
     }
 }

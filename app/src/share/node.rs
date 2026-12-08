@@ -24,6 +24,8 @@ use super::wire::{ClipKind, Msg, Why, CHUNK, VERSION};
 
 const CODE_TIME: Duration = Duration::from_secs(120);
 const CODE_TRIES: u8 = 5;
+/// How long the other PC has to hang up after a goodbye.
+const GOODBYE: Duration = Duration::from_secs(3);
 /// Connections that have not proven themselves.
 const STRANGERS: usize = 8;
 const PING: Duration = Duration::from_secs(10);
@@ -69,7 +71,8 @@ pub enum Notice {
     ClipFailed { peer: String },
     ClipIn { peer: String, kind: ClipKind },
     Sending { peer: String, first: String, more: usize },
-    FilesSent { peer: String, first: String, more: usize },
+    /// `left`: the first file that could not be read, and how many more.
+    FilesSent { peer: String, first: String, more: usize, left: Option<(String, usize)> },
     FilesIn { peer: String, files: usize, roots: Vec<PathBuf>, clipboard: bool },
     CouldNotSend(SendError),
     Stopped { first: String, more: usize, why: Stop },
@@ -173,6 +176,7 @@ pub struct Snapshot {
 struct Code {
     text: String,
     until: Instant,
+    /// How many links ended before it was there.
     tries: u8,
 }
 
@@ -190,7 +194,8 @@ struct OutClip {
     clip: Arc<Clip>,
     /// Until when to wait for a link.
     until: Instant,
-    again: bool,
+    /// How many links ended before it was there.
+    tries: u8,
 }
 
 #[derive(Default)]
@@ -341,7 +346,7 @@ impl Node {
             drop(st);
             return i.host.notice(Notice::TooBig);
         }
-        st.clips.push_back(OutClip { clip: Arc::new(clip), until: Instant::now() + PATIENCE, again: false });
+        st.clips.push_back(OutClip { clip: Arc::new(clip), until: Instant::now() + PATIENCE, tries: 0 });
         st.urgent = true;
         i.wake.notify_all();
     }
@@ -856,10 +861,11 @@ impl Inner {
         if st.peer.is_none() || self.stopped() {
             return;
         }
-        if c.again {
+        // (one break can end two links, when both PCs call at once)
+        if c.tries >= 10 {
             self.later(Notice::NotFound { peer: st.peer_name() });
         } else {
-            st.clips.push_front(OutClip { until: Instant::now() + PATIENCE, again: true, ..c });
+            st.clips.push_front(OutClip { until: Instant::now() + PATIENCE, tries: c.tries + 1, ..c });
             st.urgent = true;
         }
     }
@@ -911,10 +917,20 @@ impl Inner {
                 }
             };
             let Some(peer) = peer else { continue };
-            if self.call(&peer, peer.addr).is_err() && !self.stopped() && self.st().link.is_none() {
+            let alone = || !self.stopped() && self.st().link.is_none();
+            // the port may have been changed, on both PCs; since the last start, that is
+            let ports = [peer.addr.port(), self.port];
+            let ports = if ports[0] == ports[1] || self.st().links > 0 { &ports[..1] } else { &ports[..] };
+            let met = ports.iter().any(|p| alone() && self.call(&peer, (peer.addr.ip(), *p).into()).is_ok());
+            if !met {
                 // it may have another address now
-                if let Some(a) = find::ask_peer(&self.ways(), peer.addr.port(), &self.tag_of(&peer), Duration::from_secs(1)) {
-                    let _ = self.call(&peer, a);
+                for p in ports {
+                    if !alone() {
+                        break;
+                    }
+                    if let Some(a) = find::ask_peer(&self.ways(), *p, &self.tag_of(&peer), Duration::from_secs(1)) {
+                        let _ = self.call(&peer, a);
+                    }
                 }
             }
             pause = (pause * 2).clamp(Duration::from_secs(1), Duration::from_secs(30));
@@ -938,8 +954,11 @@ impl Inner {
             let m = rx.recv(crypto::SILENCE)?;
             let mut st = self.st();
             match st.link.as_mut().filter(|l| l.number == number) {
-                Some(l) if !l.closing => l.heard = Instant::now(),
-                _ => return Ok(()),
+                // the goodbye is on its way out; until it is there, what still comes
+                // is read and dropped, as unread data would end the connection first
+                Some(l) if l.closing => continue,
+                Some(l) => l.heard = Instant::now(),
+                None => return Ok(()),
             }
             let peer = st.peer_name();
             match m {
@@ -987,7 +1006,7 @@ impl Inner {
                         self.disk.send(ToDisk::Msg(number, Msg::Cancel { id })).map_err(gone)?;
                     }
                 }
-                m @ (Msg::Offer { .. } | Msg::Entry { .. } | Msg::OfferEnd | Msg::Again { .. } | Msg::FileStart { .. } | Msg::Data(_) | Msg::FileEnd { .. } | Msg::Pause { .. }) => {
+                m @ (Msg::Offer { .. } | Msg::Entry { .. } | Msg::OfferEnd | Msg::Again { .. } | Msg::FileStart { .. } | Msg::Data(_) | Msg::FileEnd { .. } | Msg::Skip { .. } | Msg::Pause { .. }) => {
                     drop(st);
                     // (waits while the disk is behind)
                     self.disk.send(ToDisk::Msg(number, m)).map_err(gone)?;
@@ -1028,11 +1047,17 @@ impl Inner {
             let next = {
                 let mut st = self.st();
                 let Some(l) = st.link.as_ref().filter(|l| l.number == number && !self.stopped()) else { return Ok(()) };
-                let closing = l.closing;
+                if l.closing && st.answers.is_empty() {
+                    let _ = l.stream.shutdown(std::net::Shutdown::Write);
+                    // the other PC hears it and hangs up
+                    let start = Instant::now();
+                    while st.live(number) && !self.stopped() && start.elapsed() < GOODBYE {
+                        st = self.wake.wait_timeout(st, GOODBYE).unwrap_or_else(|e| e.into_inner()).0;
+                    }
+                    return Ok(());
+                }
                 if let Some(m) = st.answers.pop_front() {
                     Next::Say(m)
-                } else if closing {
-                    return Ok(());
                 } else if pinged.elapsed() >= PING {
                     pinged = Instant::now();
                     Next::Say(Msg::Ping)
@@ -1109,13 +1134,13 @@ impl Inner {
                 Msg::Ready { id } if mine(&id) => run.ready(),
                 Msg::FileBad { index } => run.bad(index),
                 Msg::Done { id } if mine(&id) => {
-                    let (first, more) = run.job.label();
+                    let ((first, more), left) = (run.job.label(), run.job.left_out());
                     Job::remove(&self.state_dir, &id);
                     let peer = st.peer_name();
                     st.sending = None;
                     drop(st);
                     *slot = None;
-                    self.later(Notice::FilesSent { peer, first, more });
+                    self.later(Notice::FilesSent { peer, first, more, left });
                 }
                 Msg::Refuse { id, why } if mine(&id) => {
                     drop(st);
@@ -1269,7 +1294,8 @@ impl Inner {
             }
             let peer = st.peer_name();
             drop(st);
-            if let Some(a) = intake.arrived() {
+            // (nothing, when every file was left out)
+            if let Some(a) = intake.arrived().filter(|a| !a.roots.is_empty()) {
                 // not over something that was copied meanwhile
                 let free = began.take_if(|b| b.0 == a.id).is_some_and(|b| b.1 == self.host.clip_stamp());
                 let clipboard = free && self.host.put_files(&a.roots);
@@ -1742,6 +1768,7 @@ mod tests {
         a.node.resume(&a.node.snapshot().interrupted[0].id);
         until("all", || b.got("d/2.txt").as_deref() == Some(b"2"));
         assert!(b.got("d (2)/1.txt").is_none());
+        until("nothing left out", || a.heard(|n| matches!(n, Notice::FilesSent { first, left: None, .. } if first == "d")));
     }
 
     #[test]
@@ -1770,7 +1797,11 @@ mod tests {
         let (a, mut b) = two(&t);
         b.restart("b");
         a.node.send_clip(text("x"));
-        until("text", || lock(&b.host.clips).len() == 1);
+        let start = Instant::now();
+        while lock(&b.host.clips).is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(15), "{:?} {:?}", lock(&a.host.notices), a.node.snapshot());
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
@@ -1782,8 +1813,28 @@ mod tests {
         std::thread::sleep(Duration::from_millis(60));
         assert!(lock(&b.host.clips).is_empty());
         a.node.inner.cut();
-        until("picture", || lock(&b.host.clips)[..] == [pic.clone()]);
+        // (twice, when only the answer was lost)
+        until("picture", || lock(&b.host.clips).last() == Some(&pic));
         until("said so", || a.heard(|n| matches!(n, Notice::ClipSent { .. })));
+        assert!(!a.heard(|n| matches!(n, Notice::NotFound { .. })));
+    }
+
+    /// As when both PCs call at once after a break, and one of the two links is dropped.
+    #[test]
+    fn a_picture_survives_two_breaks() {
+        let t = Temp::new("node-picture-2");
+        let (a, b) = two(&t);
+        let pic = Clip { kind: ClipKind::Picture, bytes: vec![5; 40_000_000], private: false };
+        a.node.send_clip(pic.clone());
+        for _ in 0..2 {
+            let links = a.node.inner.st().links;
+            std::thread::sleep(Duration::from_millis(60));
+            assert!(lock(&b.host.clips).is_empty());
+            a.node.inner.cut();
+            until("a new link", || a.node.inner.st().links > links);
+        }
+        // (twice, when only the answer was lost)
+        until("picture", || lock(&b.host.clips).last() == Some(&pic));
         assert!(!a.heard(|n| matches!(n, Notice::NotFound { .. })));
     }
 
@@ -1849,7 +1900,90 @@ mod tests {
         let (a, _b) = two(&t);
         let start = Instant::now();
         a.node.stop();
-        assert!(start.elapsed() < Duration::from_secs(1));
-        assert!(TcpListener::bind((HERE, a.port)).is_ok() && std::net::UdpSocket::bind((HERE, a.port)).is_ok());
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        let (tcp, udp) = (TcpListener::bind((HERE, a.port)), std::net::UdpSocket::bind((HERE, a.port)));
+        assert!(tcp.is_ok() && udp.is_ok(), "{tcp:?} {udp:?}");
+    }
+
+    /// Processor time of this process, in seconds.
+    #[cfg(windows)]
+    fn cpu() -> f64 {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let mut t = [windows_sys::Win32::Foundation::FILETIME::default(); 4];
+        let p = t.as_mut_ptr();
+        unsafe { GetProcessTimes(GetCurrentProcess(), p, p.add(1), p.add(2), p.add(3)) };
+        t[2..].iter().map(|f| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 / 1e7).sum()
+    }
+
+    /// cargo test --release -p rigvane speed_and_rest -- --ignored --no-capture
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "measures for two minutes, and writes 6 GB"]
+    fn speed_and_rest() {
+        let t = Temp::new("node-speed");
+        let (a, b) = two(&t);
+        let rest = |what: &str| {
+            let was = cpu();
+            std::thread::sleep(Duration::from_secs(40));
+            println!("{what}: {:.3}% of one core, both PCs together", (cpu() - was) / 40.0 * 100.0);
+        };
+        rest("linked");
+        let (p, _) = source(&t, "big", 3_000_000_000);
+        let (start, was) = (Instant::now(), cpu());
+        a.node.send_files(vec![p]);
+        while !a.heard(|n| matches!(n, Notice::FilesSent { .. })) {
+            assert!(start.elapsed() < Duration::from_secs(300));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let secs = start.elapsed().as_secs_f64();
+        println!("3 GB: {:.0} MB/s, {:.1} cores for both PCs together", 3000.0 / secs, (cpu() - was) / secs);
+        b.node.stop();
+        until("noticed", || !a.linked());
+        rest("the other PC is off");
+    }
+
+    /// The page says: use the same port on both PCs.
+    #[test]
+    fn the_port_is_changed_on_both() {
+        let t = Temp::new("node-port");
+        let (a, b) = two(&t);
+        let (mut pa, mut pb) = (a.node.inner.st().peer.clone().unwrap(), b.node.inner.st().peer.clone().unwrap());
+        a.node.stop();
+        b.node.stop();
+        // two addresses, as two PCs have: the port can be the same
+        let (there, port) = (Ipv4Addr::new(127, 0, 0, 2), free_port());
+        (pa.addr, pb.addr) = ((there, a.port).into(), (HERE, b.port).into());
+        let a2 = Node::start(Pc::config("a", &a.dir, port, &a.keys, Some(pa)), a.host.clone()).unwrap();
+        let b2 = Node::start(Config { at: there, ..Pc::config("b", &b.dir, port, &b.keys, Some(pb)) }, b.host.clone()).unwrap();
+        until("linked again", || a2.snapshot().linked && b2.snapshot().linked);
+        a2.stop();
+        b2.stop();
+    }
+
+    #[test]
+    fn forget_while_receiving_tells_the_other() {
+        for i in 0..12 {
+            let t = Temp::new(&format!("node-forget{i}"));
+            let (a, b) = two(&t);
+            let (p, _) = source(&t, "big.bin", 60 << 20);
+            a.node.send_files(vec![p]);
+            until("some of it", || b.node.snapshot().receiving.is_some_and(|r| r.done > 0));
+            b.node.forget();
+            until("told", || a.heard(|n| matches!(n, Notice::Forgotten { .. })));
+            until("apart", || !a.node.busy() && !b.node.busy() && !a.linked() && !b.linked());
+        }
+    }
+
+    #[test]
+    fn what_was_left_out_is_said() {
+        let t = Temp::new("node-left");
+        let (a, b) = two(&t);
+        let (big, _) = source(&t, "big.bin", 40 << 20);
+        let (small, _) = source(&t, "small.txt", 10);
+        a.node.send_files(vec![big, small.clone()]);
+        until("some of it", || b.node.snapshot().receiving.is_some_and(|r| r.done > 0));
+        std::fs::remove_file(small).unwrap();
+        until("said so", || a.heard(|n| matches!(n, Notice::FilesSent { left: Some((first, 0)), .. } if first == "small.txt")));
+        assert!(b.got("big.bin").is_some() && b.got("small.txt").is_none());
     }
 }

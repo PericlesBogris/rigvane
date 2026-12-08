@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 /// Ending of a file that has not arrived whole.
 const PART: &str = ".rigvane-part";
 
@@ -44,11 +46,18 @@ pub fn check_path(parts: &[String]) -> bool {
     (1..=DEEPEST).contains(&parts.len()) && parts.iter().all(|p| check(p))
 }
 
-/// What `name` is called while it arrives.
+/// What `name` is called while it arrives. Two names never share one, also
+/// when they are too long for the ending.
 pub fn part(name: &str) -> String {
+    if name.encode_utf16().count() + PART.len() <= LONGEST {
+        return format!("{name}{PART}");
+    }
+    // (to Windows, capital and small letters are the same)
+    let hash: [u8; 32] = Sha256::digest(name.to_lowercase()).into();
+    let tail = format!("~{}{PART}", &super::crypto::hex(&hash)[..12]);
     let mut stem = name.to_string();
-    while stem.encode_utf16().count() + PART.len() > LONGEST && stem.pop().is_some() {}
-    stem + PART
+    while stem.encode_utf16().count() + tail.len() > LONGEST && stem.pop().is_some() {}
+    stem + &tail
 }
 
 /// `name` in `dir`, or `name (2)`, `name (3)`… when something is there,
@@ -63,7 +72,7 @@ pub fn free(dir: &Path, name: &str) -> PathBuf {
         Some(i) if i > 0 => name.split_at(i),
         _ => (name, ""),
     };
-    (2u32..)
+    (2u32..100_000)
         .map(|i| {
             let tail = format!(" ({i}){end}");
             let mut stem = stem.to_string();
@@ -130,5 +139,22 @@ mod tests {
         assert!(check(&part(&long)) && part(&long).ends_with(PART));
         assert_eq!(part("a.txt"), "a.txt.rigvane-part");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_name_next_to_its_unfinished_part() {
+        let dir = std::env::temp_dir().join(format!("rigvane-long-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("{}.mp4", "a".repeat(245));
+        std::fs::write(dir.join(part(&name)), "unfinished").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (d, n) = (dir.clone(), name.clone());
+        std::thread::spawn(move || tx.send(free(&d, &n)));
+        let got = rx.recv_timeout(std::time::Duration::from_secs(20));
+        let _ = std::fs::remove_dir_all(&dir);
+        let got = got.expect("still looking for a name");
+        assert!(got.to_string_lossy().ends_with(" (2).mp4"));
+        // also in other letters it is the same file to Windows
+        assert_eq!(part(&name.to_uppercase()).to_lowercase(), part(&name).to_lowercase());
     }
 }

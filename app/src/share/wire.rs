@@ -65,6 +65,8 @@ pub enum Msg {
     /// that the file came from the internet.
     FileStart { index: u32, offset: u64, size: u64, mtime: i64, mark: Option<String> },
     FileEnd { index: u32, sha256: String },
+    /// Entry `index` does not come: it is gone, or could not be read.
+    Skip { index: u32 },
     /// It did not arrive as it was sent: go on from its beginning.
     FileBad { index: u32 },
     /// Everything has arrived.

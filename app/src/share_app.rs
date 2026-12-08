@@ -3,6 +3,7 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,8 @@ pub struct View {
     pub error: Option<String>,
     /// Another program has the shortcut.
     pub taken: bool,
+    /// Windows has this network as a public one.
+    pub public: bool,
 }
 
 pub struct ShareApp {
@@ -52,6 +55,8 @@ pub struct ShareApp {
     flag: Option<platform::TransferFlag>,
     keys: Arc<Mutex<String>>,
     picked: Arc<Mutex<Option<PathBuf>>>,
+    public: Arc<AtomicBool>,
+    asked: Option<Instant>,
     pub view: View,
 }
 
@@ -59,11 +64,18 @@ const AGAIN: Duration = Duration::from_secs(10);
 
 impl ShareApp {
     pub fn new(view: View) -> ShareApp {
-        ShareApp { node: None, port: 0, wanted: (0, Instant::now()), tried: None, hotkey: None, hotkey_tried: None, folder: String::new(), full_speed: false, flag: None, keys: Default::default(), picked: Default::default(), view }
+        ShareApp { node: None, port: 0, wanted: (0, Instant::now()), tried: None, hotkey: None, hotkey_tried: None, folder: String::new(), full_speed: false, flag: None, keys: Default::default(), picked: Default::default(), public: Default::default(), asked: None, view }
     }
 
-    /// Follow the settings, and put into them what changed here.
-    pub fn sync(&mut self, s: &mut ShareSettings, hotkeys: Option<&GlobalHotKeyManager>) {
+    /// Follow the settings, and put into them what changed here. `shown`: the
+    /// page is open.
+    pub fn sync(&mut self, s: &mut ShareSettings, hotkeys: Option<&GlobalHotKeyManager>, shown: bool) {
+        if shown && s.on && self.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+            self.asked = Some(Instant::now());
+            let public = self.public.clone();
+            std::thread::spawn(move || public.store(platform::public_network() == Some(true), Ordering::Relaxed));
+        }
+        self.view.public = self.public.load(Ordering::Relaxed);
         self.sync_node(s);
         self.sync_hotkey(s, hotkeys);
         if let Some(p) = self.picked.lock().ok().and_then(|mut p| p.take()) {
@@ -290,6 +302,7 @@ fn send_error(e: &SendError) -> String {
         SendError::TooMany => t("More than a million files.", "Πάνω από ένα εκατομμύριο αρχεία.").into(),
         SendError::BadName(n) => t("This name cannot be sent: {file}", "Αυτό το όνομα δεν μπορεί να σταλεί: {file}").replace("{file}", n),
         SendError::Read { name, why } => t("{file} could not be read: {why}", "Το {file} δεν μπόρεσε να διαβαστεί: {why}").replace("{why}", why).replace("{file}", name),
+        SendError::Changing(n) => t("{file} keeps changing. Close the program that writes to it.", "Το {file} αλλάζει συνεχώς. Κλείσε το πρόγραμμα που γράφει σε αυτό.").replace("{file}", n),
         SendError::Stopped => String::new(),
     }
 }
@@ -336,7 +349,14 @@ fn texts(n: &Notice, keys: &str) -> (String, String) {
             (to(title, peer), t("Ready to paste.", "Έτοιμο για επικόλληση.").into())
         }
         Notice::Sending { peer, first, more } => (to(t("Sending to {pc}", "Αποστολή στο {pc}"), peer), label(first, *more)),
-        Notice::FilesSent { peer, first, more } => (to(t("Sent to {pc}", "Στάλθηκε στο {pc}"), peer), label(first, *more)),
+        Notice::FilesSent { peer, first, more, left } => {
+            let mut body = label(first, *more);
+            if let Some((file, n)) = left {
+                body += "\n";
+                body += &t("Left out, could not be read: {file}", "Έμεινε έξω, δεν διαβάζεται: {file}").replace("{file}", &label(file, *n));
+            }
+            (to(t("Sent to {pc}", "Στάλθηκε στο {pc}"), peer), body)
+        }
         Notice::FilesIn { peer, roots, clipboard, .. } => {
             let first = roots.first().map(|p| p.as_path()).unwrap_or(Path::new(""));
             let name = label(&first.file_name().unwrap_or_default().to_string_lossy(), roots.len().saturating_sub(1));

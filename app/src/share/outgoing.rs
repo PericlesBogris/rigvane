@@ -3,7 +3,7 @@
 //! `Job` is what to send, kept on disk until it has arrived. `Run` sends it in
 //! small steps, so that text and signs of life go out in between.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -38,6 +38,13 @@ pub struct Job {
     pub bytes: u64,
     /// The other PC has the list of items.
     offered: bool,
+    /// Items that could not be read and were not sent.
+    #[serde(default)]
+    left: BTreeSet<usize>,
+    /// It stopped once at a file that could not be read. When the user lets it
+    /// go on, such files are left out.
+    #[serde(default)]
+    failed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +55,8 @@ pub enum SendError {
     /// A name the other PC could not write.
     BadName(String),
     Read { name: String, why: String },
+    /// A program writes to it all the time.
+    Changing(String),
     Stopped,
 }
 
@@ -62,7 +71,7 @@ fn shown(p: &Path) -> String {
 impl Job {
     /// Everything in `paths`, with the contents of folders. Links are left out.
     pub fn collect(paths: &[PathBuf], stop: &AtomicBool) -> Result<Job, SendError> {
-        let mut job = Job { id: crypto::hex(&crypto::random::<16>().ok_or(SendError::Nothing)?), sources: Vec::new(), items: Vec::new(), bytes: 0, offered: false };
+        let mut job = Job { id: crypto::hex(&crypto::random::<16>().ok_or(SendError::Nothing)?), sources: Vec::new(), items: Vec::new(), bytes: 0, offered: false, left: BTreeSet::new(), failed: false };
         let mut used = HashSet::new();
         for p in paths {
             let m = p.symlink_metadata().map_err(|e| unreadable(p, &e))?;
@@ -114,6 +123,12 @@ impl Job {
     /// The first thing the user copied, and how many more there are.
     pub fn label(&self) -> (String, usize) {
         (self.sources.first().map(|p| shown(p)).unwrap_or_default(), self.sources.len().saturating_sub(1))
+    }
+
+    /// The first file that could not be sent, and how many more there are.
+    pub fn left_out(&self) -> Option<(String, usize)> {
+        let first = self.items.get(*self.left.first()?)?.path.last()?;
+        Some((first.clone(), self.left.len() - 1))
     }
 
     fn file(state: &Path, id: &str) -> PathBuf {
@@ -292,8 +307,14 @@ impl Run {
         }
         let from = self.job.source(item);
         let Some(o) = &mut self.open else {
-            self.open = Some(self.open_file(&from).map_err(|e| unreadable(&from, &e))?);
-            return Ok(Step::Working);
+            return match self.open_file(&from) {
+                Ok(o) => {
+                    self.open = Some(o);
+                    self.job.left.remove(&self.index);
+                    Ok(Step::Working)
+                }
+                Err(e) => self.give_up(e.kind() == io::ErrorKind::NotFound, unreadable(&from, &e)),
+            };
         };
         if !o.started && o.pos >= o.has {
             if !self.ready {
@@ -303,6 +324,10 @@ impl Run {
             return Ok(Step::Send(Msg::FileStart { index: self.index as u32, offset: o.pos, size: o.size, mtime: o.mtime, mark: disk::mark(&from) }));
         }
         if o.pos >= o.size {
+            let m = o.file.metadata().map_err(|e| unreadable(&from, &e))?;
+            if (m.len(), disk::mtime(&m)) != (o.size, o.mtime) {
+                return self.start_over(&from);
+            }
             let sha256 = crypto::hex(&o.hash.finalize_reset());
             let index = self.index as u32;
             self.before = self.before.saturating_add(o.size);
@@ -320,13 +345,7 @@ impl Run {
         match o.file.read_exact(&mut self.buf) {
             Ok(()) => {}
             // it became shorter
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && self.changed < 3 => {
-                self.changed += 1;
-                self.open = None;
-                self.offset = 0;
-                self.hashes.clear();
-                return Ok(Step::Working);
-            }
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return self.start_over(&from),
             Err(e) => return Err(unreadable(&from, &e)),
         }
         o.hash.update(&self.buf);
@@ -338,6 +357,47 @@ impl Run {
             self.hashes.push_back((self.index, o.pos, o.hash.clone()));
         }
         Ok(if sending { Step::Send(Msg::Data(std::mem::take(&mut self.buf))) } else { Step::Working })
+    }
+
+    /// The file was written to while it was sent: what went is a mix.
+    fn start_over(&mut self, from: &Path) -> Result<Step, SendError> {
+        self.open = None;
+        self.offset = 0;
+        self.hashes.clear();
+        self.changed += 1;
+        if self.changed > 2 {
+            return self.give_up(false, SendError::Changing(shown(from)));
+        }
+        Ok(Step::Working)
+    }
+
+    /// The file cannot be sent: leave it out, or stop with `why`.
+    fn give_up(&mut self, gone: bool, why: SendError) -> Result<Step, SendError> {
+        let index = self.index;
+        let many = self.job.items.len() > 1;
+        let Some(item) = self.job.items.get_mut(index) else { return Err(why) };
+        // (all files are gone when their drive is)
+        let drive = self.job.sources.get(item.root).and_then(|s| s.parent()).is_some_and(|p| p.symlink_metadata().is_ok());
+        if !(many && drive && (gone || self.job.failed)) {
+            self.job.failed = true;
+            let _ = self.job.save(&self.state);
+            return Err(why);
+        }
+        if !self.ready {
+            return Ok(Step::Wait);
+        }
+        self.job.bytes = self.job.bytes.saturating_sub(item.size);
+        item.size = 0;
+        self.job.left.insert(index);
+        // (the list may be long, and so may this be)
+        if self.job.left.len() < 100 {
+            let _ = self.job.save(&self.state);
+        }
+        self.index += 1;
+        self.offset = 0;
+        self.changed = 0;
+        self.open = None;
+        Ok(Step::Send(Msg::Skip { index: index as u32 }))
     }
 
     fn open_file(&mut self, from: &Path) -> io::Result<Open> {

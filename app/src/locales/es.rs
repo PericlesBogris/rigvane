@@ -427,4 +427,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("{pc} is no longer connected", "{pc} ya no está conectado"),
     ("{pc} was not found", "No se encontró {pc}"),
     ("What you send goes encrypted, straight from PC to PC, with no server in between.", "Lo que envías va cifrado, directamente de PC a PC, sin ningún servidor de por medio."),
+    ("Windows has this network as public, so its firewall may block Rigvane. If it is your own network, set it to private in Windows: Settings → Network & internet → your connection. Then allow Rigvane on private networks.", "Windows tiene esta red como pública, así que su firewall puede bloquear Rigvane. Si es tu propia red, ponla como privada en Windows: Configuración → Red e Internet → tu conexión. Después permite Rigvane en las redes privadas."),
+    ("{file} keeps changing. Close the program that writes to it.", "{file} cambia todo el tiempo. Cierra el programa que escribe en él."),
+    ("Left out, could not be read: {file}", "Omitido, no se pudo leer: {file}"),
 ];

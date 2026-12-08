@@ -427,4 +427,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("{pc} is no longer connected", "{pc} artık bağlı değil"),
     ("{pc} was not found", "{pc} bulunamadı"),
     ("What you send goes encrypted, straight from PC to PC, with no server in between.", "Gönderdikleriniz şifreli olarak doğrudan bilgisayardan bilgisayara gider; arada sunucu yoktur."),
+    ("Windows has this network as public, so its firewall may block Rigvane. If it is your own network, set it to private in Windows: Settings → Network & internet → your connection. Then allow Rigvane on private networks.", "Windows bu ağı ortak ağ olarak görüyor, bu yüzden güvenlik duvarı Rigvane uygulamasını engelleyebilir. Kendi ağınızsa Windows’ta özel yapın: Ayarlar → Ağ ve İnternet → bağlantınız. Ardından özel ağlarda Rigvane için izin verin."),
+    ("{file} keeps changing. Close the program that writes to it.", "{file} sürekli değişiyor. Dosyaya yazan programı kapatın."),
+    ("Left out, could not be read: {file}", "Atlandı, okunamadı: {file}"),
 ];

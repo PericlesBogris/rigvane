@@ -1623,9 +1623,19 @@ fn page_share(ui: &mut Ui, s: &mut Settings, v: &crate::share_app::View, action:
     if let Some(e) = &v.error {
         note(ui, ic::WARNING, BAD, &format!("{} {e}", t("It could not start. Another program may be using the port below.", "Δεν μπόρεσε να ξεκινήσει. Ίσως ένα άλλο πρόγραμμα χρησιμοποιεί την παρακάτω θύρα.")));
     }
+    if v.public && !v.snap.linked {
+        note(
+            ui,
+            ic::WARNING,
+            WARN,
+            t("Windows has this network as public, so its firewall may block Rigvane. If it is your own network, set it to private in Windows: Settings → Network & internet → your connection. Then allow Rigvane on private networks.", "Τα Windows έχουν αυτό το δίκτυο ως δημόσιο, οπότε το τείχος προστασίας ίσως μπλοκάρει το Rigvane. Αν είναι δικό σου δίκτυο, κάνε το ιδιωτικό στα Windows: Ρυθμίσεις → Δίκτυο και Internet → η σύνδεσή σου. Μετά επίτρεψε το Rigvane στα ιδιωτικά δίκτυα."),
+        );
+    }
     let id = egui::Id::NULL.with("rigvane-share-form");
     let mut form = ui.ctx().data_mut(|d| d.get_temp::<ShareForm>(id)).unwrap_or_default();
     match &v.snap.peer {
+        // (nothing of it works before it has started)
+        _ if v.error.is_some() => {}
         Some(pc) => share_peer(ui, pc, v, &mut form, action),
         None => share_pairing(ui, s, v, &mut form, action),
     }
@@ -1695,7 +1705,7 @@ fn share_peer(ui: &mut Ui, pc: &str, v: &crate::share_app::View, form: &mut Shar
             }
         }
     });
-    if !v.snap.linked && v.error.is_none() {
+    if !v.snap.linked {
         note(
             ui,
             ic::INFO,
@@ -2245,7 +2255,7 @@ mod tests {
         let mut v = vec![
             ("new", false, view(none.clone())),
             ("code", false, view(code)),
-            ("looking", true, view(none.clone())),
+            ("looking", true, View { public: true, ..view(none.clone()) }),
             ("linked", false, view(Snapshot { linked: true, ..full.clone() })),
             ("not linked", false, view(full)),
             ("error", false, View { error: Some("Only one usage of each socket address is normally permitted. (os error 10048)".into()), taken: true, ..Default::default() }),

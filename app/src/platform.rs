@@ -518,6 +518,40 @@ pub fn pick_folder(_now: &std::path::Path, _owner: Option<isize>) -> Option<std:
     None
 }
 
+/// Whether Windows has the network with the internet connection as a public one,
+/// where its firewall lets in less. None when Windows does not say.
+#[cfg(windows)]
+pub fn public_network() -> Option<bool> {
+    use windows::Win32::Networking::NetworkListManager::{INetwork, INetworkListManager, NetworkListManager, NLM_ENUM_NETWORK_CONNECTED, NLM_NETWORK_CATEGORY_PUBLIC};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let ask = || -> windows::core::Result<bool> {
+            let m: INetworkListManager = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL)?;
+            let all = m.GetNetworks(NLM_ENUM_NETWORK_CONNECTED)?;
+            let mut public = false;
+            loop {
+                let mut one: [Option<INetwork>; 1] = [None];
+                let mut n = 0;
+                let _ = all.Next(&mut one, Some(&mut n));
+                let [Some(net)] = one else { return Ok(public) };
+                // (not the virtual ones of other programs)
+                public |= net.IsConnectedToInternet()?.as_bool() && net.GetCategory()? == NLM_NETWORK_CATEGORY_PUBLIC;
+            }
+        };
+        let public = ask().ok();
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        public
+    }
+}
+
+#[cfg(not(windows))]
+pub fn public_network() -> Option<bool> {
+    None
+}
+
 /// Open a folder in Explorer.
 pub fn open_folder(p: &std::path::Path) {
     if p.is_dir() {
@@ -656,5 +690,13 @@ mod tests {
         for n in ["RigvaneSensor.exe", "rigvane-sensor.exe", "notepad.exe"] {
             assert!(!is_other_instance(n), "{n}");
         }
+    }
+
+    /// cargo test -p rigvane kind_of_network -- --ignored --no-capture
+    #[test]
+    #[ignore = "depends on the network of this PC"]
+    fn kind_of_network() {
+        println!("public: {:?}", public_network());
+        assert!(public_network().is_some());
     }
 }

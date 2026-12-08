@@ -21,7 +21,7 @@ single native exe.
 
 ## Why Rigvane
 
-- **One file, no installer.** Download `Rigvane.exe` (about 12 MB), run it, done.
+- **One file, no installer.** Download `Rigvane.exe` (about 13 MB), run it, done.
 - **One widget instead of three tools.** What usually takes a Rainmeter skin, a hardware monitor running in the background and an FPS overlay.
 - **Real CPU temperature and power on AMD Ryzen and Intel Core** without keeping LibreHardwareMonitor running in the background.
 - **FPS in your games.** Frame rate and 1% low of the full-screen game in front, with no overlay injected into the game.
@@ -124,14 +124,15 @@ repository, or [build it yourself](#build-from-source).
 
 For two PCs on the same network, for example a desktop and a laptop.
 
-1. On both: **Settings → Send to PC**, turn it on. When Windows Firewall asks, allow Rigvane on private networks.
+1. On both: **Settings → Send to PC**, turn it on. When Windows Firewall asks, allow Rigvane on private networks. If Windows has your home network as public, set it to private first (Windows **Settings → Network & internet →** your connection); the page tells you.
 2. On one, **Show a code**. On the other, **Enter a code**, pick the PC and type it. You do this once.
 3. Copy something, press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd>, and paste on the other PC.
 
 - <kbd>Ctrl</kbd>+<kbd>C</kbd> works as always. Nothing leaves your PC without the shortcut.
 - Files and folders arrive in `Downloads\Rigvane` (you can change it) and are ready to paste. A name that is already there gets a number; nothing is overwritten.
-- There is no size limit for files, only the free space on the other PC. If the connection breaks or a PC restarts, the transfer goes on where it stopped, and each file is checked with SHA-256 at the end.
+- There is no size limit for files, only the free space on the other PC. If the connection breaks or the receiving PC restarts, the transfer goes on by itself where it stopped; after a restart of the sending PC, press **Continue** on the page. Each file is checked with SHA-256 at the end.
 - While a full-screen program is open, files go at 20 MB/s at most, so that an online game keeps its ping. You can turn that off.
+- A file that is deleted before its turn is left out, and Rigvane tells you. One that changes while it is sent is sent again.
 - Text goes without its formatting. Links to other folders (junctions and symbolic links) are skipped.
 
 What goes over the network is encrypted with the [Noise protocol](https://noiseprotocol.org), through
