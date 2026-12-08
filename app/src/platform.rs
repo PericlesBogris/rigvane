@@ -580,23 +580,32 @@ pub fn is_other_instance(exe_name: &str) -> bool {
 /// Only one Rigvane may run: end any other copy (see `is_other_instance`).
 /// Two copies would fight over the hotkeys and show two tray icons.
 pub fn close_other_instances() {
-    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
-    let me = std::process::id();
-    let Ok(mut sys) = System::new() else { return };
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-    let mut killed = false;
-    for (pid, p) in sys.processes() {
-        if pid.as_u32() == me {
-            continue;
-        }
-        if is_other_instance(&p.name().to_string_lossy()) {
-            killed |= p.kill();
-        }
-    }
-    if killed {
+    if other_instances(|p| p.kill()) {
         // let the old tray icon and hotkeys go away before we register ours
         std::thread::sleep(std::time::Duration::from_millis(600));
     }
+}
+
+/// Whether another copy of the app runs for this user. (One of somebody else who
+/// is signed in too does not take what is sent here.)
+pub fn other_instance_runs() -> bool {
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let session = |pid: u32| {
+        let mut s = 0;
+        (unsafe { ProcessIdToSessionId(pid, &mut s) } != 0).then_some(s)
+    };
+    let here = session(std::process::id());
+    other_instances(|p| session(p.pid().as_u32()) == here)
+}
+
+/// Does `f` with every other copy of the app; whether it was true for one.
+fn other_instances(f: impl Fn(&sysinfo::Process) -> bool) -> bool {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    let me = std::process::id();
+    let Ok(mut sys) = System::new() else { return false };
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    let others = sys.processes().iter().filter(|(pid, p)| pid.as_u32() != me && is_other_instance(&p.name().to_string_lossy()));
+    others.fold(false, |any, (_, p)| f(p) || any)
 }
 
 #[cfg(test)]

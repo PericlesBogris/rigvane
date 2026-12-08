@@ -2,6 +2,7 @@
 
 mod audio;
 mod demo;
+mod explorer;
 mod gpu;
 mod guard;
 mod history;
@@ -88,6 +89,8 @@ struct App {
     _hotkeys: Option<GlobalHotKeyManager>,
     hk_toggle: u32,
     hk_settings: u32,
+    /// The shortcuts pressed, each with the window in front at that moment.
+    pressed: std::sync::mpsc::Receiver<(u32, explorer::Front)>,
     last_tooltip: Instant,
     last_dock_check: Instant,
     quitting: bool,
@@ -276,6 +279,15 @@ impl App {
         // Global shortcuts: Ctrl+Alt+N show/hide, Ctrl+Alt+M settings.
         let toggle = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN);
         let settings_hk = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyM);
+        let (press, pressed) = std::sync::mpsc::channel();
+        let ctx = cc.egui_ctx.clone();
+        GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
+            if ev.state == HotKeyState::Pressed {
+                // (a moment later the keys may have moved the focus)
+                let _ = press.send((ev.id, explorer::front()));
+                ctx.request_repaint();
+            }
+        }));
         let hotkeys = GlobalHotKeyManager::new().ok().map(|m| {
             let _ = m.register(toggle);
             let _ = m.register(settings_hk);
@@ -349,6 +361,7 @@ impl App {
             _hotkeys: hotkeys,
             hk_toggle: toggle.id(),
             hk_settings: settings_hk.id(),
+            pressed,
             last_tooltip: Instant::now(),
             last_dock_check: Instant::now() - Duration::from_secs(1),
             quitting: false,
@@ -702,17 +715,14 @@ impl App {
                 _ => {}
             }
         }
-        while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
-            if ev.state != HotKeyState::Pressed {
-                continue;
-            }
-            if ev.id == self.hk_toggle {
+        while let Ok((id, at)) = self.pressed.try_recv() {
+            if id == self.hk_toggle {
                 self.s.hidden = !self.s.hidden;
-            } else if ev.id == self.hk_settings {
+            } else if id == self.hk_settings {
                 self.show_settings = !self.show_settings;
                 self.focus_settings = self.show_settings;
-            } else if self.share.is_hotkey(ev.id) {
-                self.share.send();
+            } else if self.share.is_hotkey(id) {
+                self.share.send(&self.s.share, at);
             }
         }
         // Live numbers in the tray tooltip.
@@ -1322,6 +1332,11 @@ fn main() -> eframe::Result {
     let demo = demo::parse(&args);
     let open_mixer = tray_mixer::wants_mixer(&args);
     if demo.is_none() {
+        // Windows starts Rigvane for a click in Explorer's menu. One that runs
+        // (it may still be starting) is not closed for it.
+        if args.iter().any(|a| a == explorer::STARTED_BY_WINDOWS) && platform::other_instance_runs() {
+            return Ok(());
+        }
         // The "Rigvane volume" shortcut: a running Rigvane opens its mixer, and this copy is done.
         if open_mixer && tray_mixer::signal_running() {
             return Ok(());

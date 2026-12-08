@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::node::{limit, Clip};
+use super::partner::{limit, Clip};
 use super::wire::ClipKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

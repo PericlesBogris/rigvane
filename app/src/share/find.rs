@@ -31,9 +31,9 @@ const LONGEST_NAME: usize = 64;
 pub struct AnswerState {
     /// Random, new at every start: a PC does not answer itself.
     pub me: [u8; 16],
-    /// This PC's name while it shows a code.
-    pub pairing_name: Option<String>,
-    pub peer: Option<PeerTag>,
+    /// This PC's name while it shows a code, and until when.
+    pub pairing: Option<(String, Instant)>,
+    pub peers: Vec<PeerTag>,
     pub tcp_port: u16,
 }
 
@@ -98,10 +98,13 @@ fn answer(question: &[u8], s: &AnswerState) -> Option<Vec<u8>> {
     let (kind, rest) = open(question)?;
     let (nonce, tag) = rest.split_at_checked(16)?;
     match kind {
-        WHO_PAIRS if tag.is_empty() && nonce != s.me => Some(packet(I_PAIR, &[nonce, &port, s.pairing_name.as_ref()?.as_bytes()])),
+        WHO_PAIRS if tag.is_empty() && nonce != s.me => {
+            let (name, _) = s.pairing.as_ref().filter(|p| p.1 > Instant::now())?;
+            Some(packet(I_PAIR, &[nonce, &port, name.as_bytes()]))
+        }
         WHERE_ARE_YOU => {
-            let t = s.peer.as_ref()?;
-            same(&hmac(&t.secret, &[b"ask", nonce, &t.theirs]), tag).then(|| packet(HERE, &[nonce, &port, &hmac(&t.secret, &[b"here", nonce, &port, &t.ours])]))
+            let t = s.peers.iter().find(|t| same(&hmac(&t.secret, &[b"ask", nonce, &t.theirs]), tag))?;
+            Some(packet(HERE, &[nonce, &port, &hmac(&t.secret, &[b"here", nonce, &port, &t.ours])]))
         }
         _ => None,
     }
@@ -289,33 +292,38 @@ mod tests {
         let mut s = AnswerState { me: [1; 16], tcp_port: 47820, ..Default::default() };
         let q = ask_pairing_packet(&NONCE);
         assert_eq!(answer(&q, &s), None);
-        s.pairing_name = Some("ΓΡΑΦΕΙΟ".into());
+        let soon = Instant::now() + Duration::from_secs(60);
+        s.pairing = Some(("ΓΡΑΦΕΙΟ".into(), soon));
         let a = answer(&q, &s).unwrap();
         assert_eq!(read_pairing_answer(&a, &NONCE), Some(("ΓΡΑΦΕΙΟ".into(), 47820)));
         // an answer to someone else's question
         assert_eq!(read_pairing_answer(&a, &[3; 16]), None);
         // its own question
         assert_eq!(answer(&ask_pairing_packet(&s.me), &s), None);
+        // the code is no longer shown
+        s.pairing = Some(("ΓΡΑΦΕΙΟ".into(), Instant::now()));
+        assert_eq!(answer(&q, &s), None);
     }
 
     #[test]
     fn a_paired_pc_answers_only_its_own_tag() {
         let (a, b) = tags();
-        let at_b = AnswerState { peer: Some(b), tcp_port: 5, ..Default::default() };
+        // (b has another PC too)
+        let other = PeerTag { secret: [8; 32], ours: B, theirs: [3; 32] };
+        let at_b = AnswerState { peers: vec![other.clone(), b], tcp_port: 5, ..Default::default() };
         let q = ask_peer_packet(&a, &NONCE);
         let got = answer(&q, &at_b).unwrap();
         assert_eq!(read_peer_answer(&got, &a, &NONCE), Some(5));
         // a PC paired with another, one that is not paired, and the asker itself
-        let other = PeerTag { secret: [8; 32], ours: B, theirs: A };
-        assert_eq!(answer(&q, &AnswerState { peer: Some(other), ..Default::default() }), None);
+        assert_eq!(answer(&q, &AnswerState { peers: vec![other], ..Default::default() }), None);
         assert_eq!(answer(&q, &AnswerState::default()), None);
-        assert_eq!(answer(&q, &AnswerState { peer: Some(a), ..Default::default() }), None);
+        assert_eq!(answer(&q, &AnswerState { peers: vec![a], ..Default::default() }), None);
     }
 
     #[test]
     fn a_wrong_answer_tag_is_ignored() {
         let (a, b) = tags();
-        let at_b = AnswerState { peer: Some(b), tcp_port: 5, ..Default::default() };
+        let at_b = AnswerState { peers: vec![b], tcp_port: 5, ..Default::default() };
         let good = answer(&ask_peer_packet(&a, &NONCE), &at_b).unwrap();
         for i in 0..good.len() {
             let mut bad = good.clone();
@@ -336,7 +344,7 @@ mod tests {
 
     #[test]
     fn garbage_gets_no_answer() {
-        let s = AnswerState { pairing_name: Some("x".into()), peer: Some(tags().0), ..Default::default() };
+        let s = AnswerState { pairing: Some(("x".into(), Instant::now() + Duration::from_secs(60))), peers: vec![tags().0], ..Default::default() };
         let q = ask_pairing_packet(&NONCE);
         for i in 0..q.len() {
             assert_eq!(answer(&q[..i], &s), None);
@@ -369,7 +377,7 @@ mod tests {
         let ways = [Way { from: local, to: local }];
         let port = UdpSocket::bind((local, 0)).unwrap().local_addr().unwrap().port();
         let (a, b) = tags();
-        let state = Arc::new(Mutex::new(AnswerState { me: [1; 16], pairing_name: Some("B".into()), peer: Some(b), tcp_port: 77 }));
+        let state = Arc::new(Mutex::new(AnswerState { me: [1; 16], pairing: Some(("B".into(), Instant::now() + Duration::from_secs(60))), peers: vec![b], tcp_port: 77 }));
         let answerer = Answerer::start(local, port, state).unwrap();
         let at = SocketAddr::from((local, 77));
         let wait = Duration::from_millis(400);

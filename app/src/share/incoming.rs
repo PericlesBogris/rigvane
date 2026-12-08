@@ -8,6 +8,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -572,6 +573,9 @@ impl Current {
             None => {
                 let (dir, name) = self.place(index).ok_or(Why::BadName)?;
                 std::fs::create_dir_all(&dir).map_err(failed)?;
+                // two PCs may send the same name at once
+                static NAMING: Mutex<()> = Mutex::new(());
+                let _one = NAMING.lock().unwrap_or_else(|e| e.into_inner());
                 let name = names::free(&dir, name).file_name().and_then(|n| n.to_str()).ok_or(Why::BadName)?.to_string();
                 let path = dir.join(names::part(&name));
                 let file = disk::in_order(OpenOptions::new().read(true).write(true).create_new(true)).open(&path).map_err(failed)?;

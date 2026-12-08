@@ -145,11 +145,12 @@ pub fn settings(d: Demo) -> Settings {
     }
 }
 
-/// A made-up PC with a transfer, for the Send to PC page. The demo opens no port.
+/// Made-up PCs with a transfer, for the Send to PC page. The demo opens no port.
 pub fn share() -> crate::share_app::View {
-    use crate::share::{Snapshot, Transfer};
+    use crate::share::{PcView, Snapshot, Transfer};
     let sending = Transfer { id: String::new(), first: "holiday.mp4".into(), more: 2, done: 13_314_398_618, bytes: 53_794_465_382, speed: 113.0 * 1024.0 * 1024.0, checking: false };
-    crate::share_app::View { snap: Snapshot { peer: Some("LAPTOP".into()), linked: true, sending: Some(sending), ..Default::default() }, ..Default::default() }
+    let pc = |id: &str, name: &str, sending| PcView { id: id.into(), name: name.into(), linked: true, sending, ..Default::default() };
+    crate::share_app::View { snap: Snapshot { pcs: vec![pc("1", "LAPTOP", Some(sending)), pc("2", "OFFICE", None)], ..Default::default() }, ..Default::default() }
 }
 
 #[cfg(test)]

@@ -316,14 +316,19 @@ pub fn link_dial(mut s: TcpStream, ours: &Keys, peer: &[u8; 32]) -> io::Result<C
 
 /// The answering side, after `greeted` said `Link`. The other end has proven
 /// itself only when its first message has been read: what it sent so far could
-/// be a recording.
-pub fn link_answer(s: TcpStream, ours: &Keys, peer: &[u8; 32]) -> io::Result<Channel> {
+/// be a recording. Which of `peers` it is comes with the channel: only the
+/// right key opens the first message.
+pub fn link_answer(s: TcpStream, ours: &Keys, peers: &[[u8; 32]]) -> io::Result<(Channel, usize)> {
     s.set_write_timeout(Some(PROOF))?;
-    let mut hs = linking(ours, peer, false).map_err(bad)?;
     let first = By(&s, Instant::now() + PROOF).frame()?;
-    take(&mut hs, &first).map_err(bad)?;
+    let open = |peer: &[u8; 32]| {
+        let mut hs = linking(ours, peer, false).ok()?;
+        take(&mut hs, &first).ok()?;
+        Some(hs)
+    };
+    let (n, mut hs) = peers.iter().enumerate().find_map(|(n, p)| Some((n, open(p)?))).ok_or_else(|| bad("not a paired PC"))?;
     write_frame(&s, &step(&mut hs).map_err(bad)?)?;
-    Channel::new(s, hs)
+    Ok((Channel::new(s, hs)?, n))
 }
 
 // ------------------------------------------------------------------ after the handshake
@@ -417,7 +422,10 @@ mod tests {
         let (b, b_knows) = (b.clone(), *b_knows);
         let answer = std::thread::spawn(move || {
             assert_eq!(greeted(&y)?, Mode::Link);
-            link_answer(y, &b, &b_knows)
+            // (b knows another PC too)
+            let (ch, n) = link_answer(y, &b, &[Keys::new().unwrap().public, b_knows])?;
+            assert_eq!(n, 1);
+            Ok(ch)
         });
         (link_dial(x, a, a_knows), answer.join().unwrap())
     }

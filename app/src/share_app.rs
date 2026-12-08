@@ -1,5 +1,6 @@
-//! Send to PC in the app: starts and stops the link with the setting, sends
-//! what is on the clipboard when the shortcut is pressed, and says what happened.
+//! Send to PC in the app: starts and stops the links with the setting, sends
+//! what is selected or copied when the shortcut is pressed, or what Explorer's
+//! menu hands over, and says what happened.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use crate::i18n::t;
 use crate::net::{fmt_rate, fmt_total};
 use crate::settings::Units;
 use crate::share::{clip, Clip, ClipKind, Host, Node, Notice, SendError, ShareSettings, Snapshot, Stop, Transfer, Why};
+use crate::explorer::{self, Pc, Selection};
 use crate::{notify, platform};
 
 /// What the user asks for on the page.
@@ -22,9 +24,10 @@ pub enum Cmd {
     HideCode,
     Look,
     Pair(SocketAddr, String),
-    Forget,
-    Cancel(String),
-    Resume(String),
+    Forget(String),
+    /// The PC and the transfer.
+    Cancel(String, String),
+    Resume(String, String),
     PickFolder,
     OpenFolder,
 }
@@ -57,6 +60,11 @@ pub struct ShareApp {
     picked: Arc<Mutex<Option<PathBuf>>>,
     public: Arc<AtomicBool>,
     asked: Option<Instant>,
+    /// The PCs in Explorer's menu and its texts, since the last change.
+    menu: Option<(Vec<Pc>, &'static str)>,
+    served: bool,
+    /// From Explorer's menu: the PC and the files.
+    orders: Arc<Mutex<Vec<(String, Vec<PathBuf>)>>>,
     pub view: View,
 }
 
@@ -64,7 +72,7 @@ const AGAIN: Duration = Duration::from_secs(10);
 
 impl ShareApp {
     pub fn new(view: View) -> ShareApp {
-        ShareApp { node: None, port: 0, wanted: (0, Instant::now()), tried: None, hotkey: None, hotkey_tried: None, folder: String::new(), full_speed: false, flag: None, keys: Default::default(), picked: Default::default(), public: Default::default(), asked: None, view }
+        ShareApp { node: None, port: 0, wanted: (0, Instant::now()), tried: None, hotkey: None, hotkey_tried: None, folder: String::new(), full_speed: false, flag: None, keys: Default::default(), picked: Default::default(), public: Default::default(), asked: None, menu: None, served: false, orders: Default::default(), view }
     }
 
     /// Follow the settings, and put into them what changed here. `shown`: the
@@ -78,6 +86,7 @@ impl ShareApp {
         self.view.public = self.public.load(Ordering::Relaxed);
         self.sync_node(s);
         self.sync_hotkey(s, hotkeys);
+        self.sync_menu(s);
         if let Some(p) = self.picked.lock().ok().and_then(|mut p| p.take()) {
             s.folder = p.display().to_string();
         }
@@ -87,7 +96,7 @@ impl ShareApp {
             return;
         };
         if let Some(p) = node.take_peer_change() {
-            s.set_peer(p);
+            s.set_peers(p);
         }
         if self.folder != s.folder {
             self.folder = s.folder.clone();
@@ -114,7 +123,7 @@ impl ShareApp {
             if let Some(n) = self.node.take() {
                 // (a pairing of the last moment)
                 if let Some(p) = n.take_peer_change() {
-                    s.set_peer(p);
+                    s.set_peers(p);
                 }
                 n.stop();
             }
@@ -163,23 +172,72 @@ impl ShareApp {
         self.view.taken = want.is_some() && self.hotkey.is_none();
     }
 
+    /// Explorer's right-click menu follows the paired PCs and the language.
+    fn sync_menu(&mut self, s: &ShareSettings) {
+        let pcs = if s.on && s.menu { s.pcs() } else { Vec::new() };
+        let (one, many) = (t("Send to {pc} with Rigvane", "Αποστολή στο {pc} με Rigvane"), t("Send with Rigvane", "Αποστολή με Rigvane"));
+        if self.menu.as_ref().is_none_or(|m| m.0 != pcs || m.1 != one) {
+            if !pcs.is_empty() && !self.served {
+                self.served = true;
+                let orders = self.orders.clone();
+                explorer::serve(move |pc, files| orders.lock().unwrap_or_else(|e| e.into_inner()).push((pc, files)));
+            }
+            explorer::set_menu(&pcs, one, many);
+            self.menu = Some((pcs, one));
+        }
+        let orders = std::mem::take(&mut *self.orders.lock().unwrap_or_else(|e| e.into_inner()));
+        for (pc, files) in orders {
+            match &self.node {
+                _ if files.is_empty() => {}
+                Some(n) => n.send_files(&pc, files),
+                None => self.say_not_started(),
+            }
+        }
+    }
+
+    fn say_not_started(&self) {
+        let why = self.view.error.clone().unwrap_or_default();
+        notify::toast(t("Send to PC could not start", "Η αποστολή σε PC δεν μπόρεσε να ξεκινήσει"), &why);
+    }
+
     /// Whether this is the shortcut.
     pub fn is_hotkey(&self, id: u32) -> bool {
         self.hotkey.is_some_and(|k| k.id() == id)
     }
 
-    /// Send what is on the clipboard.
-    pub fn send(&self) {
-        let Some(node) = self.node.clone() else {
-            let why = self.view.error.clone().unwrap_or_default();
-            return notify::toast(t("Send to PC could not start", "Η αποστολή σε PC δεν μπόρεσε να ξεκινήσει"), &why);
-        };
+    /// The shortcut was pressed: send the files that are selected in Explorer, or
+    /// else what is on the clipboard. `at`: the window in front at that moment.
+    pub fn send(&self, s: &ShareSettings, at: explorer::Front) {
+        let Some(node) = self.node.clone() else { return self.say_not_started() };
+        let (pcs, to) = (s.pcs(), s.shortcut_to.clone());
+        if pcs.is_empty() {
+            return toast(&Notice::NoPeer, "");
+        }
         // (the program that has the contents may take its time)
-        std::thread::spawn(move || match clip::read() {
-            Some(clip::Content::Files(f)) => node.send_files(f),
-            Some(clip::Content::Clip(c)) => node.send_clip(c),
-            Some(clip::Content::TooBig) => toast(&Notice::TooBig, ""),
-            None => notify::toast(t("Nothing to send", "Δεν υπάρχει κάτι για αποστολή"), t("Copy text, a picture or files first.", "Αντίγραψε πρώτα κείμενο, εικόνα ή αρχεία.")),
+        std::thread::spawn(move || {
+            let what = match explorer::selected(at) {
+                Selection::Files(f) => Some(clip::Content::Files(f)),
+                Selection::Nothing => clip::read(),
+                // never the clipboard instead: it may hold anything
+                Selection::NotFiles => {
+                    return notify::toast(t("This cannot be sent from here", "Αυτό δεν στέλνεται από εδώ"), t("It is not an ordinary file or folder. Copy it to a folder of this PC and send it from there.", "Δεν είναι κανονικό αρχείο ή φάκελος. Αντίγραψέ το σε φάκελο αυτού του PC και στείλ' το από εκεί."));
+                }
+            };
+            let what = match what {
+                Some(clip::Content::TooBig) => return toast(&Notice::TooBig, ""),
+                Some(w) => w,
+                None => return notify::toast(t("Nothing to send", "Δεν υπάρχει κάτι για αποστολή"), t("Copy text, a picture or files first.", "Αντίγραψε πρώτα κείμενο, εικόνα ή αρχεία.")),
+            };
+            let ask = || {
+                let names: Vec<String> = pcs.iter().map(|p| p.1.clone()).collect();
+                explorer::choose(t("Send to", "Αποστολή στο"), &names)
+            };
+            let Some((id, _)) = target(&pcs, &to).or_else(ask).and_then(|n| pcs.get(n)) else { return };
+            match what {
+                clip::Content::Files(f) => node.send_files(id, f),
+                clip::Content::Clip(c) => node.send_clip(id, c),
+                clip::Content::TooBig => {}
+            }
         });
     }
 
@@ -206,9 +264,9 @@ impl ShareApp {
             (Cmd::HideCode, Some(n)) => n.hide_code(),
             (Cmd::Look, Some(n)) => n.look(),
             (Cmd::Pair(a, code), Some(n)) => n.pair_with(a, &code),
-            (Cmd::Forget, Some(n)) => n.forget(),
-            (Cmd::Cancel(id), Some(n)) => n.cancel(&id),
-            (Cmd::Resume(id), Some(n)) => n.resume(&id),
+            (Cmd::Forget(pc), Some(n)) => n.forget(&pc),
+            (Cmd::Cancel(pc, id), Some(n)) => n.cancel(&pc, &id),
+            (Cmd::Resume(pc, id), Some(n)) => n.resume(&pc, &id),
         }
     }
 
@@ -226,17 +284,25 @@ impl ShareApp {
 
     /// A line for the tray.
     pub fn tooltip(&self) -> Option<String> {
-        let s = &self.view.snap;
-        let (arrow, tr) = s.sending.as_ref().map(|x| ("→", x)).or(s.receiving.as_ref().map(|x| ("←", x)))?;
+        let pcs = &self.view.snap.pcs;
+        let (arrow, tr) = pcs.iter().find_map(|p| p.sending.as_ref()).map(|x| ("→", x)).or_else(|| Some(("←", pcs.iter().find_map(|p| p.receiving.as_ref())?)))?;
         let name = short(&tr.first, 24);
         let (v, u) = fmt_rate(tr.speed, Units::Bytes);
         Some(format!("{arrow} {name} {:.0}% · {v} {u}", percent(tr) * 100.0))
     }
 }
 
+/// Which of the PCs the shortcut sends to, when that is clear.
+fn target(pcs: &[Pc], to: &str) -> Option<usize> {
+    match pcs {
+        [_] => Some(0),
+        _ => pcs.iter().position(|p| p.0 == to),
+    }
+}
+
 /// The question before Rigvane ends during a transfer.
 pub fn quit_question() -> &'static str {
-    t("Files are on their way to or from your other PC. Quit anyway? They can go on later.", "Μεταφέρονται αρχεία από ή προς το άλλο σου PC. Να κλείσει έτσι κι αλλιώς; Θα μπορούν να συνεχίσουν αργότερα.")
+    t("Files are on their way to or from another PC. Quit anyway? They can go on later.", "Μεταφέρονται αρχεία από ή προς άλλο PC. Να κλείσει έτσι κι αλλιώς; Θα μπορούν να συνεχίσουν αργότερα.")
 }
 
 // ------------------------------------------------------------------ texts
@@ -298,7 +364,7 @@ fn time_left(secs: f64) -> String {
 
 fn send_error(e: &SendError) -> String {
     match e {
-        SendError::Nothing => t("Only links were copied, and links are not sent.", "Αντιγράφηκαν μόνο σύνδεσμοι, και οι σύνδεσμοι δεν στέλνονται.").into(),
+        SendError::Nothing => t("These are only links, and links are not sent.", "Αυτά είναι μόνο σύνδεσμοι, και οι σύνδεσμοι δεν στέλνονται.").into(),
         SendError::TooMany => t("More than a million files.", "Πάνω από ένα εκατομμύριο αρχεία.").into(),
         SendError::BadName(n) => t("This name cannot be sent: {file}", "Αυτό το όνομα δεν μπορεί να σταλεί: {file}").replace("{file}", n),
         SendError::Read { name, why } => t("{file} could not be read: {why}", "Το {file} δεν μπόρεσε να διαβαστεί: {why}").replace("{why}", why).replace("{file}", name),
@@ -314,7 +380,7 @@ pub fn stop_reason(s: &Stop) -> String {
             t("Not enough space on the other PC: {need} needed, {free} free.", "Δεν φτάνει ο χώρος στο άλλο PC: χρειάζονται {need}, ελεύθερα {free}.").replace("{need}", &fmt_total(*need)).replace("{free}", &fmt_total(*free))
         }
         Stop::There(Why::BadName) => t("The other PC cannot take one of the names.", "Το άλλο PC δεν δέχεται ένα από τα ονόματα.").into(),
-        Stop::There(Why::Unknown) => t("The other PC no longer has the first part. Copy and send it again.", "Το άλλο PC δεν έχει πια το πρώτο κομμάτι. Αντίγραψέ το και στείλ' το ξανά.").into(),
+        Stop::There(Why::Unknown) => t("The other PC no longer has the first part. Send it again.", "Το άλλο PC δεν έχει πια το πρώτο κομμάτι. Στείλ' το ξανά.").into(),
         Stop::There(Why::Damaged) => t("It did not arrive intact.", "Δεν έφτασε ακέραιο.").into(),
         Stop::There(Why::Disk(e)) => t("The other PC could not write it: {why}", "Το άλλο PC δεν μπόρεσε να το γράψει: {why}").replace("{why}", e),
     }
@@ -415,6 +481,14 @@ mod tests {
         assert_eq!((time_left(61.0), time_left(3700.0)), ("2 min left".into(), "1 h 1 min left".into()));
         assert_eq!((short("ταινία.mp4", 10), short("η μεγάλη ταινία.mp4", 12)), ("ταινία.mp4".into(), "η μεγάλ….mp4".into()));
         assert_eq!((label("a", 0), label("a", 2)), ("a".into(), "a and 2 more".into()));
+    }
+
+    #[test]
+    fn the_shortcut_asks_only_when_it_has_to() {
+        let pcs = |n: usize| (0..n).map(|i| (i.to_string(), "PC".to_string())).collect::<Vec<_>>();
+        assert_eq!((target(&pcs(1), ""), target(&pcs(1), "7")), (Some(0), Some(0)));
+        // several: the chosen one, or ask; also when the chosen one is gone
+        assert_eq!((target(&pcs(3), "2"), target(&pcs(3), ""), target(&pcs(3), "7")), (Some(2), None, None));
     }
 
     #[test]

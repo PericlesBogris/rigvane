@@ -1,4 +1,4 @@
-//! Send to PC: text, pictures and files to one paired PC on the same network.
+//! Send to PC: text, pictures and files to the paired PCs on the same network.
 //!
 //! - `clip`: the Windows clipboard
 //! - `crypto`: pairing and the encrypted connection
@@ -6,8 +6,9 @@
 //! - `find`: finding the other PC on the network
 //! - `incoming`, `outgoing`: the two ends of a transfer of files
 //! - `names`: file names that come from the other PC
-//! - `node`: the link between the two PCs, and everything that goes over it
-//! - `wire`: the messages between the two
+//! - `node`: what all paired PCs share, and pairing
+//! - `partner`: the link to one paired PC, and everything that goes over it
+//! - `wire`: the messages between two PCs
 //!
 //! `share_app.rs` connects it to the rest of Rigvane.
 
@@ -19,6 +20,7 @@ mod incoming;
 mod names;
 mod node;
 mod outgoing;
+mod partner;
 mod wire;
 
 use std::path::PathBuf;
@@ -29,9 +31,10 @@ use crate::secret::Secret;
 
 pub use crypto::{clean_code, PairError};
 #[cfg(test)]
-pub use {find::Found, node::Interrupted};
-pub use node::{Clip, Config, Host, Node, Notice, Pairing, Snapshot, Stop, Transfer, IN_GAMES};
+pub use {disk::Temp, find::Found, partner::Interrupted};
+pub use node::{Config, Node, Pairing, Snapshot, IN_GAMES, MOST_PCS};
 pub use outgoing::SendError;
+pub use partner::{Clip, Host, Notice, PcView, Peer, Stop, Transfer};
 pub use wire::{ClipKind, Why};
 
 pub const PORT: u16 = 47820;
@@ -83,10 +86,11 @@ impl Shortcut {
     }
 }
 
-/// The paired PC, as the settings keep it.
+/// A paired PC, as the settings keep it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
 #[serde(default)]
 pub struct SavedPeer {
+    id: String,
     name: String,
     key: String,
     tag: Secret,
@@ -105,12 +109,28 @@ pub struct ShareSettings {
     pub full_speed: bool,
     /// This PC's own keys.
     key: Secret,
-    peer: Option<SavedPeer>,
+    peers: Vec<SavedPeer>,
+    /// The PC that the shortcut sends to; empty: ask when there are several.
+    pub shortcut_to: String,
+    /// An entry in the right-click menu of files and folders.
+    pub menu: bool,
 }
 
 impl Default for ShareSettings {
     fn default() -> Self {
-        Self { on: false, shortcut: Shortcut::default(), folder: String::new(), port: PORT, full_speed: false, key: Secret::default(), peer: None }
+        Self { on: false, shortcut: Shortcut::default(), folder: String::new(), port: PORT, full_speed: false, key: Secret::default(), peers: Vec::new(), shortcut_to: String::new(), menu: true }
+    }
+}
+
+/// PCs with the same name get a number: a PC with a new Windows is another one.
+fn tell_apart<'a>(names: impl Iterator<Item = &'a mut String>) {
+    let mut seen: Vec<String> = Vec::new();
+    for n in names {
+        let before = seen.iter().filter(|x| **x == *n).count();
+        seen.push(n.clone());
+        if before > 0 {
+            *n = format!("{n} ({})", before + 1);
+        }
     }
 }
 
@@ -128,20 +148,29 @@ impl ShareSettings {
         if let Some(k) = crypto::Keys::from_hex(self.key.get()) {
             return Some(k);
         }
-        // the other PC knows this one by the old keys
-        self.peer = None;
+        // the other PCs know this one by the old keys
+        self.peers.clear();
         let k = crypto::Keys::new()?;
         self.key = Secret(k.to_hex());
         Some(k)
     }
 
-    fn peer(&self) -> Option<node::Peer> {
-        let p = self.peer.as_ref()?;
-        Some(node::Peer { name: find::clean_name(&p.name)?, key: crypto::unhex(&p.key)?, tag: crypto::unhex(p.tag.get())?, addr: p.addr.parse().ok()? })
+    fn peers(&self) -> Vec<Peer> {
+        // (the id is the name of a folder)
+        let good = |id: &str| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        let read = |p: &SavedPeer| Some(Peer { id: Some(p.id.clone()).filter(|i| good(i))?, name: find::clean_name(&p.name)?, key: crypto::unhex(&p.key)?, tag: crypto::unhex(p.tag.get())?, addr: p.addr.parse().ok()? });
+        self.peers.iter().filter_map(read).take(MOST_PCS).collect()
     }
 
-    pub fn set_peer(&mut self, p: Option<node::Peer>) {
-        self.peer = p.map(|p| SavedPeer { name: p.name, key: crypto::hex(&p.key), tag: Secret(crypto::hex(&p.tag)), addr: p.addr.to_string() });
+    /// The ids and names of the paired PCs.
+    pub fn pcs(&self) -> Vec<crate::explorer::Pc> {
+        let mut v: Vec<_> = self.peers().into_iter().map(|p| (p.id, p.name)).collect();
+        tell_apart(v.iter_mut().map(|p| &mut p.1));
+        v
+    }
+
+    pub fn set_peers(&mut self, v: Vec<Peer>) {
+        self.peers = v.into_iter().map(|p| SavedPeer { id: p.id, name: p.name, key: crypto::hex(&p.key), tag: Secret(crypto::hex(&p.tag)), addr: p.addr.to_string() }).collect();
     }
 
     /// What the link needs to start.
@@ -152,7 +181,7 @@ impl ShareSettings {
             name: std::env::var("COMPUTERNAME").ok().and_then(|n| find::clean_name(&n)).unwrap_or_else(|| "PC".into()),
             port: self.port,
             keys,
-            peer: self.peer(),
+            peers: self.peers(),
             into: self.folder(),
             state: local.join("Rigvane").join("share"),
             full_speed: self.full_speed,
@@ -215,18 +244,29 @@ mod tests {
     fn a_paired_pc_survives_the_settings_file() {
         let mut s = ShareSettings::default();
         let mine = s.config().unwrap().keys;
-        let peer = node::Peer { name: "ΦΟΡΗΤΟ".into(), key: [7; 32], tag: [200; 32], addr: "192.168.1.5:47820".parse().unwrap() };
-        s.set_peer(Some(peer.clone()));
+        let peer = Peer { id: "0123456789abcdef".into(), name: "ΦΟΡΗΤΟ".into(), key: [7; 32], tag: [200; 32], addr: "192.168.1.5:47820".parse().unwrap() };
+        let other = Peer { id: "fedcba9876543210".into(), key: [8; 32], ..peer.clone() };
+        // (as someone could write it into the file)
+        let outside = Peer { id: r"..\..\Documents".into(), key: [9; 32], ..peer.clone() };
+        s.set_peers(vec![peer.clone(), outside, other.clone()]);
         let text = ron::to_string(&s).unwrap();
         // neither secret is in the file as it is
         assert!(!text.contains(&crypto::hex(&mine.private)) && !text.contains(&crypto::hex(&peer.tag)));
         let mut back: ShareSettings = ron::from_str(&text).unwrap();
         let c = back.config().unwrap();
-        assert!(c.keys == mine && c.peer == Some(peer));
+        assert!(c.keys == mine && c.peers == [peer, other]);
         // a file from another PC: its keys cannot be read, so the pairing is void
         back.key = Secret::default();
         let c = back.config().unwrap();
-        assert!(c.keys != mine && c.peer.is_none());
+        assert!(c.keys != mine && c.peers.is_empty());
+    }
+
+    #[test]
+    fn pcs_with_the_same_name_are_told_apart() {
+        let pc = |i: u8, name: &str| Peer { id: format!("{i:016x}"), name: name.into(), key: [i; 32], tag: [i; 32], addr: "10.0.0.2:47820".parse().unwrap() };
+        let mut s = ShareSettings::default();
+        s.set_peers(vec![pc(1, "LAPTOP"), pc(2, "OFFICE"), pc(3, "LAPTOP")]);
+        assert_eq!(s.pcs().into_iter().map(|p| p.1).collect::<Vec<_>>(), ["LAPTOP", "OFFICE", "LAPTOP (2)"]);
     }
 
     #[test]

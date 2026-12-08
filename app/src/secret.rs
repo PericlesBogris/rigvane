@@ -41,7 +41,7 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 /// this an unchanged secret would come out different on every save and the
 /// settings file would be rewritten each time eframe saves (every 5 s).
 static SEALED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-const SEALED_MAX: usize = 16;
+const SEALED_MAX: usize = 64;
 
 fn remember(plain: &str, stored: &str) {
     if let Ok(mut v) = SEALED.lock() {
