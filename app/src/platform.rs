@@ -414,6 +414,84 @@ pub fn start_error(reasons: &str) {
     eprintln!("Rigvane: {reasons}");
 }
 
+/// A question in a window of Windows', also before and outside our own.
+#[cfg(windows)]
+pub fn ask_yes_no(text: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let style = MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST;
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Rigvane").as_ptr(), style) == IDYES }
+}
+
+#[cfg(not(windows))]
+pub fn ask_yes_no(_text: &str) -> bool {
+    true
+}
+
+/// Exists while files are on their way, so that a second Rigvane asks before it
+/// closes this one.
+pub struct TransferFlag(#[allow(dead_code)] isize);
+
+#[cfg(windows)]
+fn transfer_event() -> Vec<u16> {
+    "Local\\Rigvane.Transfer\0".encode_utf16().collect()
+}
+
+impl TransferFlag {
+    #[cfg(windows)]
+    pub fn new() -> TransferFlag {
+        use windows_sys::Win32::System::Threading::CreateEventW;
+        TransferFlag(unsafe { CreateEventW(std::ptr::null(), 1, 0, transfer_event().as_ptr()) } as isize)
+    }
+    #[cfg(not(windows))]
+    pub fn new() -> TransferFlag {
+        TransferFlag(0)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TransferFlag {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0 as _) };
+        }
+    }
+}
+
+/// Whether a Rigvane of this user is sending or receiving files.
+#[cfg(windows)]
+pub fn transfer_running() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenEventW, EVENT_MODIFY_STATE};
+    unsafe {
+        let h = OpenEventW(EVENT_MODIFY_STATE, 0, transfer_event().as_ptr());
+        !h.is_null() && CloseHandle(h) != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn transfer_running() -> bool {
+    false
+}
+
+/// Keep the PC from going to sleep. Counts for the calling thread.
+pub fn keep_awake(on: bool) {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+        SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+    }
+    #[cfg(not(windows))]
+    let _ = on;
+}
+
+/// Open a folder in Explorer.
+pub fn open_folder(p: &std::path::Path) {
+    if p.is_dir() {
+        shell_open(&p.display().to_string(), None);
+    }
+}
+
 /// Task Manager auto-elevates, so it has to go through ShellExecute.
 pub fn open_task_manager() {
     shell_open("taskmgr.exe", None);
@@ -525,6 +603,17 @@ mod tests {
         // a second monitor to the right
         assert!(covers([2560, 0, 4480, 1080], [2560, 0, 4480, 1080]));
         assert!(!covers([0, 0, 1280, 720], mon));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_transfer_is_seen_by_another_copy() {
+        // (a real transfer of the Rigvane that runs here would show too)
+        if !transfer_running() {
+            let flag = TransferFlag::new();
+            assert!(transfer_running());
+            drop(flag);
+            assert!(!transfer_running());
+        }
     }
     #[test]
     fn other_instances() {
