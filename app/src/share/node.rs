@@ -89,6 +89,9 @@ pub(super) struct Hub {
     pub(super) in_games: u64,
     /// When the next piece of a file may go at that speed, to whichever PC.
     pub(super) due: Mutex<Instant>,
+    /// The writer is held up after each message.
+    #[cfg(test)]
+    pub(super) dawdle: AtomicBool,
     me: [u8; 16],
     pub(super) host: Arc<dyn Host>,
     into: Mutex<PathBuf>,
@@ -124,6 +127,8 @@ impl Node {
             at: c.at,
             in_games: c.in_games,
             due: Mutex::new(Instant::now()),
+            #[cfg(test)]
+            dawdle: AtomicBool::new(false),
             me,
             host,
             into: Mutex::new(c.into.clone()),
@@ -298,13 +303,15 @@ impl Node {
         }
         let all = std::mem::take(&mut *lock(&h.partners));
         all.iter().for_each(|p| p.shut());
-        // wake `accept` up
+        // wake `accept` up, unless another caller already has
         let at = if h.at.is_unspecified() { Ipv4Addr::LOCALHOST } else { h.at };
-        let woken = TcpStream::connect_timeout(&(at, h.port).into(), Duration::from_secs(1)).is_ok();
-        *lock(&self.answerer) = None;
-        if let Some(t) = lock(&self.accept).take().filter(|_| woken) {
-            let _ = t.join();
+        if let Some(t) = lock(&self.accept).take() {
+            let woken = (0..10).any(|_| t.is_finished() || TcpStream::connect_timeout(&(at, h.port).into(), Duration::from_millis(100)).is_ok());
+            if woken {
+                let _ = t.join();
+            }
         }
+        *lock(&self.answerer) = None;
     }
 }
 
@@ -651,7 +658,16 @@ mod tests {
     fn pair(a: &Pc, b: &Pc) {
         let code = a.code();
         b.node.pair_with(a.addr(), &code);
-        until("both linked", || a.linked() && b.linked());
+        linked(&[a, b], || a.linked() && b.linked());
+    }
+
+    #[track_caller]
+    fn linked(pcs: &[&Pc], f: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !f() {
+            assert!(start.elapsed() < Duration::from_secs(25), "not linked: {:#?}", pcs.iter().map(|p| (p.port, p.node.snapshot(), lock(&p.host.notices).clone())).collect::<Vec<_>>());
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn two(t: &Temp) -> (Pc, Pc) {
@@ -853,7 +869,7 @@ mod tests {
         std::thread::sleep(Duration::from_secs(2));
         let sent = a.pc().sending.unwrap().done - from;
         let most = (start.elapsed().as_secs_f64() + 0.3) * 2_000_000.0;
-        assert!(sent > 1_500_000 && (sent as f64) < most, "{sent} of {most}");
+        assert!(sent > 1_500_000 && (sent as f64) < most, "{sent} of {most}: {:?} {:?}", a.pc(), b.pc());
         // full speed was chosen
         b.node.set_full_speed(true);
         until("sent", || a.heard(|n| matches!(n, Notice::FilesSent { .. })));
@@ -956,14 +972,41 @@ mod tests {
         let t = Temp::new("node-picture");
         let (a, b) = two(&t);
         let pic = Clip { kind: ClipKind::Picture, bytes: vec![5; 40_000_000], private: false };
+        // (or it would be there before the break)
+        a.node.hub.dawdle.store(true, Ordering::SeqCst);
         a.send_clip(pic.clone());
         std::thread::sleep(Duration::from_millis(60));
         assert!(lock(&b.host.clips).is_empty());
         a.one().cut();
+        a.node.hub.dawdle.store(false, Ordering::SeqCst);
         // (twice, when only the answer was lost)
         until("picture", || lock(&b.host.clips).last() == Some(&pic));
         until("said so", || a.heard(|n| matches!(n, Notice::ClipSent { .. })));
         assert!(!a.heard(|n| matches!(n, Notice::NotFound { .. })));
+    }
+
+    /// The answer may be here before the writer has gone on.
+    #[test]
+    fn a_fast_answer_is_not_missed() {
+        let t = Temp::new("node-answer");
+        let (a, b) = two(&t);
+        let sent = || lock(&a.host.notices).iter().filter(|n| matches!(n, Notice::ClipSent { .. })).count();
+        a.node.hub.dawdle.store(true, Ordering::SeqCst);
+        // (an empty one goes in one message)
+        for (i, s) in ["x", "", "y"].iter().enumerate() {
+            a.send_clip(text(s));
+            let start = Instant::now();
+            while sent() <= i {
+                assert!(start.elapsed() < Duration::from_secs(5), "no answer to {s:?}; {} arrived", lock(&b.host.clips).len());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        // nor is one sent again after a break
+        a.one().cut();
+        until("a new link", || a.one().st().links > 1 && a.linked());
+        a.send_clip(text("z"));
+        until("the last", || sent() == 4);
+        assert_eq!(lock(&b.host.clips)[..], [text("x"), text(""), text("y"), text("z")]);
     }
 
     /// As when both PCs call at once after a break, and one of the two links is dropped.
@@ -972,6 +1015,7 @@ mod tests {
         let t = Temp::new("node-picture-2");
         let (a, b) = two(&t);
         let pic = Clip { kind: ClipKind::Picture, bytes: vec![5; 40_000_000], private: false };
+        a.node.hub.dawdle.store(true, Ordering::SeqCst);
         a.send_clip(pic.clone());
         for _ in 0..2 {
             let links = a.one().st().links;
@@ -980,6 +1024,7 @@ mod tests {
             a.one().cut();
             until("a new link", || a.one().st().links > links);
         }
+        a.node.hub.dawdle.store(false, Ordering::SeqCst);
         // (twice, when only the answer was lost)
         until("picture", || lock(&b.host.clips).last() == Some(&pic));
         assert!(!a.heard(|n| matches!(n, Notice::NotFound { .. })));
@@ -1050,6 +1095,22 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
         let (tcp, udp) = (TcpListener::bind((HERE, a.port)), std::net::UdpSocket::bind((HERE, a.port)));
         assert!(tcp.is_ok() && udp.is_ok(), "{tcp:?} {udp:?}");
+    }
+
+    /// The other PC may call in the moment when this one ends: then nobody has
+    /// to be woken.
+    #[test]
+    fn a_caller_does_not_hold_up_the_end() {
+        let t = Temp::new("node-end");
+        let a = Pc::new(&t, "a");
+        a.node.hub.stop.store(true, Ordering::SeqCst);
+        drop(TcpStream::connect(a.addr()).unwrap());
+        until("ended", || lock(&a.node.accept).as_ref().unwrap().is_finished());
+        a.node.hub.stop.store(false, Ordering::SeqCst);
+        let start = Instant::now();
+        a.node.stop();
+        assert!(start.elapsed() < Duration::from_millis(700), "{:?}", start.elapsed());
+        assert!(TcpListener::bind((HERE, a.port)).is_ok());
     }
 
     /// Processor time of this process, in seconds.
@@ -1141,7 +1202,7 @@ mod tests {
         // (the one that has a PC already types this time)
         let code = c.code();
         a.node.pair_with(c.addr(), &code);
-        until("all linked", || b.linked() && c.linked() && a.node.snapshot().pcs.iter().filter(|p| p.linked).count() == 2);
+        linked(&[&a, &b, &c], || b.linked() && c.linked() && a.node.snapshot().pcs.iter().filter(|p| p.linked).count() == 2);
         (a, b, c)
     }
 

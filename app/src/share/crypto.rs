@@ -18,6 +18,9 @@ const ROUNDS: u64 = 600_000;
 
 /// How long a stranger has to prove itself.
 pub const PROOF: Duration = Duration::from_secs(5);
+/// The same when the other PC first has to make the key from the code, which can
+/// take seconds on a slow or busy one.
+const PROOF_WITH_CODE: Duration = Duration::from_secs(15);
 /// How long the other PC may say nothing before the connection counts as lost.
 pub const SILENCE: Duration = Duration::from_secs(30);
 
@@ -216,6 +219,10 @@ fn remote_key(hs: &snow::HandshakeState) -> Result<[u8; 32], PairError> {
 
 fn pairing(code: &str, ours: &Keys, dialer: &[u8; 32], answerer: &[u8; 32], dials: bool) -> Result<snow::HandshakeState, PairError> {
     let salt = [&dialer[..], &answerer[..]].concat();
+    #[cfg(test)]
+    if code == tests::SLOW {
+        std::thread::sleep(Duration::from_millis(3500));
+    }
     let psk = stretch(code, &salt).ok_or(PairError::Lost)?;
     let prologue = [&opening(Mode::Pair)[..], &salt].concat();
     let b = snow::Builder::new(PAIR.parse().map_err(|_| PairError::Lost)?).psk(0, &psk)?.local_private_key(&ours.private)?.prologue(&prologue)?;
@@ -229,11 +236,12 @@ pub fn pair_dial(mut s: TcpStream, code: &str, ours: &Keys) -> Result<(Channel, 
     s.set_write_timeout(Some(PROOF))?;
     s.write_all(&[&opening(Mode::Pair)[..], &salt].concat())?;
     let reader = s.try_clone()?;
-    let mut by = By(&reader, Instant::now() + PROOF * 2);
+    let mut by = By(&reader, Instant::now() + PROOF);
     said(by.array::<1>()?)?;
     let theirs = by.array::<32>()?;
     let mut hs = pairing(&code, ours, &salt, &theirs, true)?;
     write_frame(&s, &step(&mut hs)?)?;
+    let mut by = By(&reader, Instant::now() + PROOF_WITH_CODE);
     said(by.array::<1>()?)?;
     take(&mut hs, &by.frame()?)?;
     write_frame(&s, &step(&mut hs)?)?;
@@ -272,15 +280,14 @@ pub fn greeted(mut s: &TcpStream) -> io::Result<Mode> {
 pub fn pair_answer(mut s: TcpStream, code: Option<&str>, ours: &Keys) -> Result<(Channel, [u8; 32]), PairError> {
     s.set_write_timeout(Some(PROOF))?;
     let reader = s.try_clone()?;
-    let mut by = By(&reader, Instant::now() + PROOF);
-    let theirs = by.array::<32>()?;
+    let theirs = By(&reader, Instant::now() + PROOF).array::<32>()?;
     let Some(code) = code.and_then(clean_code) else {
         let _ = s.write_all(&[NO_CODE]);
         return Err(PairError::NoCode);
     };
     let salt = random::<32>().ok_or(PairError::Lost)?;
     s.write_all(&[&[OK][..], &salt].concat())?;
-    let first = by.frame()?;
+    let first = By(&reader, Instant::now() + PROOF_WITH_CODE).frame()?;
     let mut hs = pairing(&code, ours, &theirs, &salt, false)?;
     if take(&mut hs, &first).is_err() {
         let _ = s.write_all(&[WRONG_CODE]);
@@ -288,7 +295,7 @@ pub fn pair_answer(mut s: TcpStream, code: Option<&str>, ours: &Keys) -> Result<
     }
     s.write_all(&[OK])?;
     write_frame(&s, &step(&mut hs)?)?;
-    take(&mut hs, &by.frame()?)?;
+    take(&mut hs, &By(&reader, Instant::now() + PROOF).frame()?)?;
     let key = remote_key(&hs)?;
     Ok((Channel::new(s, hs)?, key))
 }
@@ -442,6 +449,16 @@ mod tests {
         assert_eq!(y.rx.recv(WAIT).unwrap(), Msg::Ping);
         y.tx.send(&Msg::Slow(true)).unwrap();
         assert_eq!(x.rx.recv(WAIT).unwrap(), Msg::Slow(true));
+    }
+
+    /// With this code both PCs take long for the key, as slow or busy ones do.
+    pub(super) const SLOW: &str = "77777777";
+
+    #[test]
+    fn slow_pcs_pair_too() {
+        let (a, b) = (Keys::new().unwrap(), Keys::new().unwrap());
+        let (x, y) = pair(Some(SLOW), SLOW, &a, &b);
+        assert_eq!((x.err(), y.err()), (None, None));
     }
 
     #[test]

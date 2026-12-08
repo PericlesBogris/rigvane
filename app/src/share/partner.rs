@@ -814,7 +814,7 @@ impl Partner {
                     }
                 }
             };
-            tx.send(&m)?;
+            // Before its last piece goes, as the answer may be here at once.
             // (an empty text is whole with its first message)
             if clip.as_ref().is_some_and(|(c, at)| *at == c.clip.bytes.len()) {
                 let mut st = self.st();
@@ -822,6 +822,11 @@ impl Partner {
                     return Ok(());
                 }
                 st.unsure.extend(clip.take().map(|(c, _)| (c, Instant::now())));
+            }
+            tx.send(&m)?;
+            #[cfg(test)]
+            if self.hub.dawdle.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(50));
             }
         }
     }

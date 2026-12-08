@@ -527,7 +527,9 @@ mod tests {
             let local = [&b"PK\x03\x04\x14\0"[..], &zeros(20), &[5, 0, 0, 0], name].concat();
             let central = [&b"PK\x01\x02\x14\0\x14\0"[..], &zeros(20), &[5, 0], &zeros(16), name].concat();
             let end = [&b"PK\x05\x06"[..], &zeros(4), &[1, 0, 1, 0], &(central.len() as u32).to_le_bytes(), &(local.len() as u32).to_le_bytes(), &zeros(2)].concat();
-            let (zip, plain) = (t.0.join("z.zip"), t.0.join("plain.txt"));
+            // (Windows answers with long names, and the folder may have a short one: RUNNER~1)
+            let dir = PathBuf::from(std::fs::canonicalize(&t.0).unwrap().to_str().unwrap().trim_start_matches(r"\\?\"));
+            let (zip, plain) = (dir.join("z.zip"), dir.join("plain.txt"));
             std::fs::write(&zip, [local, central, end].concat()).unwrap();
             std::fs::write(&plain, "x").unwrap();
             let of = |paths: &[PathBuf]| unsafe {
