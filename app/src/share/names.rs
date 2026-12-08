@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 /// Ending of a file that has not arrived whole.
-pub const PART: &str = ".rigvane-part";
+const PART: &str = ".rigvane-part";
 
 /// Longest name Windows takes, in UTF-16 units.
 const LONGEST: usize = 255;
@@ -44,10 +44,17 @@ pub fn check_path(parts: &[String]) -> bool {
     (1..=DEEPEST).contains(&parts.len()) && parts.iter().all(|p| check(p))
 }
 
+/// What `name` is called while it arrives.
+pub fn part(name: &str) -> String {
+    let mut stem = name.to_string();
+    while stem.encode_utf16().count() + PART.len() > LONGEST && stem.pop().is_some() {}
+    stem + PART
+}
+
 /// `name` in `dir`, or `name (2)`, `name (3)`… when something is there,
 /// also something that is still arriving.
 pub fn free(dir: &Path, name: &str) -> PathBuf {
-    let taken = |n: &str| dir.join(n).symlink_metadata().is_ok() || dir.join(format!("{n}{PART}")).symlink_metadata().is_ok();
+    let taken = |n: &str| dir.join(n).symlink_metadata().is_ok() || dir.join(part(n)).symlink_metadata().is_ok();
     if !taken(name) {
         return dir.join(name);
     }
@@ -120,6 +127,8 @@ mod tests {
         std::fs::write(dir.join(&long), "").unwrap();
         let n = name(&long);
         assert!(check(&n) && n.ends_with(" (2).txt"), "{n}");
+        assert!(check(&part(&long)) && part(&long).ends_with(PART));
+        assert_eq!(part("a.txt"), "a.txt.rigvane-part");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

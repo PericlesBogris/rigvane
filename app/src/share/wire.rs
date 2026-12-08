@@ -52,15 +52,18 @@ pub enum Msg {
     OfferEnd,
     /// Go on with a transfer whose entries the other PC has.
     Again { id: String },
-    /// The answer to `OfferEnd` and `Again`: send from here.
+    /// The answer to `OfferEnd` and `Again`: send from here, but not before
+    /// `Ready`. Meanwhile both read again what is already there.
     Resume { id: String, index: u32, offset: u64 },
+    Ready { id: String },
     Refuse { id: String, why: Why },
     /// Contents of entry `index` follow, from `offset`. `mark` is Windows' note
     /// that the file came from the internet.
     FileStart { index: u32, offset: u64, size: u64, mtime: i64, mark: Option<String> },
     FileEnd { index: u32, sha256: String },
-    FileOk { index: u32 },
+    /// It did not arrive as it was sent: go on from its beginning.
     FileBad { index: u32 },
+    /// Everything has arrived.
     Done { id: String },
     Cancel { id: String },
     #[serde(skip)]
@@ -120,7 +123,7 @@ mod tests {
             Msg::Refuse { id: id(), why: Why::NoSpace { need: 2, free: 1 } },
             Msg::FileStart { index: 0, offset: 0, size: 3, mtime: 1, mark: Some("[ZoneTransfer]\r\nZoneId=3".into()) },
             Msg::FileEnd { index: 0, sha256: "ab".into() },
-            Msg::FileOk { index: 0 },
+            Msg::Ready { id: id() },
             Msg::FileBad { index: 0 },
             Msg::Done { id: id() },
             Msg::Cancel { id: id() },
