@@ -13,6 +13,8 @@ single native exe.
 [![License: MIT](https://img.shields.io/github/license/PericlesBogris/rigvane)](LICENSE)
 [![Build](https://img.shields.io/github/actions/workflow/status/PericlesBogris/rigvane/release.yml?label=build)](https://github.com/PericlesBogris/rigvane/actions)
 
+<a href="https://www.producthunt.com/products/rigvane"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1347939&theme=dark"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1347939&theme=light" alt="Rigvane on Product Hunt" width="250" height="54"></picture></a>
+
 [**Download Rigvane.exe**](https://github.com/PericlesBogris/rigvane/releases/latest) · [Features](#features) · [Send to PC](#send-to-pc) · [CPU temperature](#cpu-temperature) · [Build](#build-from-source)
 
 </div>
